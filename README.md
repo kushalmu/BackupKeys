@@ -1,0 +1,34 @@
+# BackupKeys
+
+Ultra-lightweight, zero-bloat Android substitute for physical **Volume Up / Down** and **Lock Screen** buttons — built **without `AccessibilityService`**.
+
+- **Pure Kotlin + native Android Views** (zero third-party runtime dependencies)
+- **No `AccessibilityService` · No `INTERNET` permission**
+- **Minimum Android:** Android 9 (API 28)
+- **Minimal permissions:** `VIBRATE`, `SYSTEM_ALERT_WINDOW`, `FOREGROUND_SERVICE` (`specialUse`), `POST_NOTIFICATIONS`, and an optional minimal Device Admin (`<force-lock />` only) for screen locking
+
+## Features
+
+- **Assistive Ball** — Draggable floating button with Dot / Pill / Ring / Icon styles, Small / Medium / Large sizes, separate Active & Idle opacity (down to `0%`), idle timeout, auto-tuck into edge (Stay visible / Peek / Full), lock position mode, auto-hide in landscape, and customizable actions for Tap, Double-tap, Long-press, Swipe Inward, Swipe Up, and Swipe Down.
+- **Edge Swipe Strips** — Left / Right / Both configurable strips with adjustable vertical position, height, width, and tint. Supports continuous vertical slide volume plus customizable Swipe Inward, Double-tap, and Long-press actions.
+- **Glassy Popup Panel** — Opens Android's built-in volume bar, `Vol −`, `Mute / Unmute`, `Vol +`, and `Lock Screen`. Uses live cross-window blur on Android 12+ with a frosted translucent fallback on Android 9–11.
+- **Sensor Gestures** *(all OFF by default, auto-paused when the screen turns off)* — Shake, Proximity Wave (ignored during phone calls), Flip Face-Down, and experimental Back Double-Tap.
+- **0% Overhead Extras** — 2 Quick Settings Tiles (`Volume Bar`, `Lock Screen`), 3 launcher app shortcuts (`Volume`, `Popup`, `Lock`), and 2 pinnable 1×1 home screen widgets.
+
+## Build
+
+```bash
+./gradlew assembleRelease
+```
+
+The minified release APK is written to `app/build/outputs/apk/release/app-release.apk`.
+
+## Setup on Device
+
+1. Install `BackupKeys-v1.0.apk` on your Android 9+ device.
+2. Open **BackupKeys** and tap **Grant** to allow **Display over other apps**.
+3. *(Optional)* Tap **Enable** next to **Screen Lock Permission** to allow locking the screen (requests only the single `<force-lock />` Device Admin policy; tap **Disable** there before uninstalling).
+
+> **Notes:**
+> - Using `DevicePolicyManager.lockNow()` may require your PIN/pattern instead of fingerprint unlock on some Android versions.
+> - Android does not allow normal software apps to wake the screen from deep sleep — pair BackupKeys with your phone's built-in **Double-tap to wake**, **Lift to wake**, or **Fingerprint sensor**.

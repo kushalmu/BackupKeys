@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BackupKeys</string>
+    <string name="lock_admin_label">BackupKeys Screen Lock</string>
+    <string name="lock_admin_description">Grants only the single permission to lock your screen when you trigger a BackupKeys Lock action.</string>
+
+    <string name="notif_channel_name">BackupKeys Overlay</string>
+    <string name="notif_title">BackupKeys active</string>
+    <string name="notif_text">Tap to configure · Event-driven controls</string>
+    <string name="notif_stop">Stop</string>
+
+    <string name="tile_volume">Volume Bar</string>
+    <string name="tile_lock">Lock Screen</string>
+
+    <string name="widget_volume">BackupKeys Volume</string>
+    <string name="widget_lock">BackupKeys Lock</string>
+
+    <string name="shortcut_volume_short">Volume</string>
+    <string name="shortcut_volume_long">Show Volume Bar</string>
+    <string name="shortcut_popup_short">Popup</string>
+    <string name="shortcut_popup_long">Open Glassy Popup</string>
+    <string name="shortcut_lock_short">Lock</string>
+    <string name="shortcut_lock_long">Lock Screen</string>
+
+    <string name="overlay_required_toast">Grant Display over other apps permission first.</string>
+    <string name="lock_admin_required_toast">Enable Screen Lock permission in BackupKeys first.</string>
+    <string name="service_required_toast">Start BackupKeys overlay service first.</string>
+</resources>

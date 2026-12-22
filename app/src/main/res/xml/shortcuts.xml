@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_volume"
+        android:shortcutId="sc_volume"
+        android:shortcutLongLabel="@string/shortcut_volume_long"
+        android:shortcutShortLabel="@string/shortcut_volume_short">
+        <intent
+            android:action="com.backupkeys.app.ACTION_RUN"
+            android:targetClass="com.backupkeys.app.ActionActivity"
+            android:targetPackage="com.backupkeys.app">
+            <extra
+                android:name="bk_action"
+                android:value="VOLUME_BAR" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_popup"
+        android:shortcutId="sc_popup"
+        android:shortcutLongLabel="@string/shortcut_popup_long"
+        android:shortcutShortLabel="@string/shortcut_popup_short">
+        <intent
+            android:action="com.backupkeys.app.ACTION_RUN"
+            android:targetClass="com.backupkeys.app.ActionActivity"
+            android:targetPackage="com.backupkeys.app">
+            <extra
+                android:name="bk_action"
+                android:value="GLASSY_POPUP" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_lock"
+        android:shortcutId="sc_lock"
+        android:shortcutLongLabel="@string/shortcut_lock_long"
+        android:shortcutShortLabel="@string/shortcut_lock_short">
+        <intent
+            android:action="com.backupkeys.app.ACTION_RUN"
+            android:targetClass="com.backupkeys.app.ActionActivity"
+            android:targetPackage="com.backupkeys.app">
+            <extra
+                android:name="bk_action"
+                android:value="LOCK_SCREEN" />
+        </intent>
+    </shortcut>
+</shortcuts>
