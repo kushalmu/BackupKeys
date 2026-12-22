@@ -7,6 +7,13 @@ Ultra-lightweight, zero-bloat Android substitute for physical **Volume Up / Down
 - **Minimum Android:** Android 9 (API 28)
 - **Minimal permissions:** `VIBRATE`, `SYSTEM_ALERT_WINDOW`, `FOREGROUND_SERVICE` (`specialUse`), `POST_NOTIFICATIONS`, and an optional minimal Device Admin (`<force-lock />` only) for screen locking
 
+## What's New in v2.0
+
+- **Rebuilt Shake Engine** — `SENSOR_DELAY_UI` (~16 Hz, screen-on only), 3D low-pass gravity filter, Schmitt-trigger hysteresis (fixes v1's peak-reset bug), axis-reversal check, monotonic timestamps, and **Strict** (back-and-forth) vs **Quick** (single flick) modes.
+- **Live Shake Calibration Meter** — Real-time G-force bar & gold threshold marker inside Sensor Gestures (runs only while Settings is open and expanded).
+- **True OLED Black UI** — Pure `#000000` background, sculpted matte obsidian cards, monochrome high-contrast CTAs, crisp tabular readouts, and tactile press feedback with zero continuous GPU animation loops.
+- **Upgraded Glassy Popup** — Live media volume bar & percentage readout, smooth enter/exit transitions, and OLED-black frosted aesthetic.
+
 ## Features
 
 - **Assistive Ball** — Draggable floating button with Dot / Pill / Ring / Icon styles, Small / Medium / Large sizes, separate Active & Idle opacity (down to `0%`), idle timeout, auto-tuck into edge (Stay visible / Peek / Full), lock position mode, auto-hide in landscape, and customizable actions for Tap, Double-tap, Long-press, Swipe Inward, Swipe Up, and Swipe Down.

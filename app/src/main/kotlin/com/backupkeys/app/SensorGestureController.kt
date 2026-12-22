@@ -7,6 +7,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.media.AudioManager
 import android.os.PowerManager
+import android.os.SystemClock
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -24,10 +25,20 @@ class SensorGestureController(
 
     private var screenInteractive = true
     private var accelRegistered = false
+    private var currentAccelDelay = -1
     private var proxRegistered = false
 
-    // Shake state
-    private var lastShakePeakMs = 0L
+    // V2 Shake state: 3D gravity low-pass + Schmitt trigger + axis reversal
+    private var gravityInit = false
+    private var gx = 0f
+    private var gy = 0f
+    private var gz = 0f
+    private var armedForPeak = true
+    private var peakActive = false
+    private var firstPeakMs = 0L
+    private var firstPeakX = 0f
+    private var firstPeakY = 0f
+    private var firstPeakZ = 0f
     private var lastShakeFireMs = 0L
 
     // Proximity wave state
@@ -70,26 +81,36 @@ class SensorGestureController(
         val needAccel = prefs.shakeEnabled || prefs.flipEnabled || prefs.backTapEnabled
         val needProx = prefs.proxEnabled
 
-        if (needAccel && accelSensor != null && !accelRegistered) {
-            // Use GAME delay only if back double-tap is explicitly turned on; otherwise low-power NORMAL.
-            val delay = if (prefs.backTapEnabled) SensorManager.SENSOR_DELAY_UI else SensorManager.SENSOR_DELAY_NORMAL
-            sm.registerListener(this, accelSensor, delay)
-            accelRegistered = true
-        } else if (!needAccel && accelRegistered) {
-            sm.unregisterListener(this, accelSensor)
+        if (needAccel && accelSensor != null) {
+            // V2: use SENSOR_DELAY_UI (~16 Hz) when Shake or Back-Tap is active so fast swings aren't missed.
+            val desiredDelay = if (prefs.shakeEnabled || prefs.backTapEnabled) {
+                SensorManager.SENSOR_DELAY_UI
+            } else {
+                SensorManager.SENSOR_DELAY_NORMAL
+            }
+            if (!accelRegistered || currentAccelDelay != desiredDelay) {
+                if (accelRegistered) {
+                    sm.unregisterListener(this, accelSensor)
+                }
+                sm.registerListener(this, accelSensor, desiredDelay)
+                accelRegistered = true
+                currentAccelDelay = desiredDelay
+            }
+        } else if (accelRegistered) {
+            if (accelSensor != null) {
+                sm.unregisterListener(this, accelSensor)
+            }
             accelRegistered = false
-        } else if (needAccel && accelRegistered && accelSensor != null) {
-            // Re-register to match active sampling rate preference.
-            sm.unregisterListener(this, accelSensor)
-            val delay = if (prefs.backTapEnabled) SensorManager.SENSOR_DELAY_UI else SensorManager.SENSOR_DELAY_NORMAL
-            sm.registerListener(this, accelSensor, delay)
+            currentAccelDelay = -1
         }
 
         if (needProx && proxSensor != null && !proxRegistered) {
             sm.registerListener(this, proxSensor, SensorManager.SENSOR_DELAY_NORMAL)
             proxRegistered = true
         } else if (!needProx && proxRegistered) {
-            sm.unregisterListener(this, proxSensor)
+            if (proxSensor != null) {
+                sm.unregisterListener(this, proxSensor)
+            }
             proxRegistered = false
         }
     }
@@ -103,12 +124,16 @@ class SensorGestureController(
         if (accelRegistered || proxRegistered) {
             sm.unregisterListener(this)
             accelRegistered = false
+            currentAccelDelay = -1
             proxRegistered = false
         }
     }
 
     private fun resetDetectors() {
-        lastShakePeakMs = 0L
+        gravityInit = false
+        armedForPeak = true
+        peakActive = false
+        firstPeakMs = 0L
         proxIsNear = false
         proxNearSinceMs = 0L
         sawFaceUp = false
@@ -121,7 +146,7 @@ class SensorGestureController(
 
     override fun onSensorChanged(event: SensorEvent) {
         if (!screenInteractive) return
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         when (event.sensor.type) {
             Sensor.TYPE_ACCELEROMETER -> handleAccel(event.values, now)
             Sensor.TYPE_PROXIMITY -> handleProximity(event.values[0], event.sensor.maximumRange, now)
@@ -133,20 +158,73 @@ class SensorGestureController(
         val y = values[1]
         val z = values[2]
 
-        // 1. Shake detector (2 peaks within 650ms)
+        // 1. V2 Shake detector (3D linear accel + Schmitt hysteresis + axis reversal)
         if (prefs.shakeEnabled && prefs.shakeAction != BackupAction.NONE) {
-            val mag = sqrt(x * x + y * y + z * z)
-            val gDelta = abs(mag - SensorManager.GRAVITY_EARTH)
-            // Higher sensitivity (10) -> lower threshold (~6.5 m/s^2); lower (1) -> (~18 m/s^2)
-            val threshold = 19.5f - (prefs.shakeSensitivity * 1.25f)
-            if (gDelta > threshold) {
-                if (now - lastShakeFireMs > prefs.shakeCooldownMs) {
-                    if (lastShakePeakMs > 0L && now - lastShakePeakMs in 140L..650L) {
-                        lastShakePeakMs = 0L
+            if (!gravityInit) {
+                gx = x
+                gy = y
+                gz = z
+                gravityInit = true
+            } else {
+                val alpha = 0.80f
+                gx = alpha * gx + (1f - alpha) * x
+                gy = alpha * gy + (1f - alpha) * y
+                gz = alpha * gz + (1f - alpha) * z
+
+                val lx = x - gx
+                val ly = y - gy
+                val lz = z - gz
+                val linearMag = sqrt(lx * lx + ly * ly + lz * lz)
+
+                val threshold = shakeThreshold(prefs.shakeSensitivity)
+                val rearmThreshold = threshold * 0.55f
+
+                // Re-arm once acceleration settles back down (prevents continuous timer resets).
+                if (linearMag < rearmThreshold) {
+                    armedForPeak = true
+                    peakActive = false
+                }
+
+                // Clear stale first peak after 900ms.
+                if (firstPeakMs > 0L && now - firstPeakMs > 900L) {
+                    firstPeakMs = 0L
+                }
+
+                val cooldownOk = now - lastShakeFireMs > prefs.shakeCooldownMs
+
+                if (prefs.shakeMode == ShakeMode.QUICK) {
+                    val quickThreshold = threshold * 1.15f
+                    if (armedForPeak && linearMag > quickThreshold && cooldownOk) {
+                        armedForPeak = false
+                        firstPeakMs = 0L
                         lastShakeFireMs = now
                         ActionExecutor.run(context, prefs.shakeAction, haptic = true)
-                    } else {
-                        lastShakePeakMs = now
+                    }
+                } else {
+                    // STRICT: require 2 distinct swings in roughly opposite directions.
+                    if (armedForPeak && !peakActive && linearMag > threshold && cooldownOk) {
+                        peakActive = true
+                        armedForPeak = false
+                        if (firstPeakMs > 0L && now - firstPeakMs in 80L..850L) {
+                            val dot = (lx * firstPeakX) + (ly * firstPeakY) + (lz * firstPeakZ)
+                            // Negative dot product confirms a real back-and-forth shake (not a table bump).
+                            if (dot <= 0f) {
+                                firstPeakMs = 0L
+                                lastShakeFireMs = now
+                                ActionExecutor.run(context, prefs.shakeAction, haptic = true)
+                            } else {
+                                // Same direction impulse: treat this as the fresh starting peak.
+                                firstPeakMs = now
+                                firstPeakX = lx
+                                firstPeakY = ly
+                                firstPeakZ = lz
+                            }
+                        } else {
+                            firstPeakMs = now
+                            firstPeakX = lx
+                            firstPeakY = ly
+                            firstPeakZ = lz
+                        }
                     }
                 }
             }
@@ -196,7 +274,6 @@ class SensorGestureController(
 
     private fun handleProximity(distance: Float, maxRange: Float, now: Long) {
         if (!prefs.proxEnabled || prefs.proxAction == BackupAction.NONE) return
-        // Avoid accidental lock during active phone calls.
         if (audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_IN_COMMUNICATION) return
 
         val near = distance < maxRange && distance < 4.0f
@@ -211,5 +288,14 @@ class SensorGestureController(
                 ActionExecutor.run(context, prefs.proxAction, haptic = true)
             }
         }
+    }
+
+    companion object {
+        /**
+         * Maps sensitivity (1..10) to linear acceleration threshold in m/s^2.
+         * 10 (most sensitive) -> ~5.5 m/s^2; 5 (balanced) -> ~10.0 m/s^2; 1 (firm) -> ~13.6 m/s^2.
+         */
+        fun shakeThreshold(sensitivity: Int): Float =
+            14.5f - (sensitivity.coerceIn(1, 10) * 0.9f)
     }
 }

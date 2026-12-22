@@ -133,34 +133,34 @@ class AssistiveBallController(
         BallStyle.DOT -> View(context).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.argb(195, 22, 30, 46))
-                setStroke(DisplayUtils.dp(context, 1.5f), Color.argb(165, 147, 197, 253))
+                setColor(Color.argb(215, 10, 11, 14))
+                setStroke(DisplayUtils.dp(context, 1.5f), Color.argb(175, 255, 255, 255))
             }
         }
         BallStyle.PILL -> View(context).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = DisplayUtils.dpF(context, 99f)
-                setColor(Color.argb(200, 30, 41, 59))
-                setStroke(DisplayUtils.dp(context, 1.5f), Color.argb(180, 96, 165, 250))
+                setColor(Color.argb(215, 12, 13, 16))
+                setStroke(DisplayUtils.dp(context, 1.5f), Color.argb(190, 255, 255, 255))
             }
         }
         BallStyle.RING -> View(context).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.argb(46, 15, 23, 42))
-                setStroke(DisplayUtils.dp(context, 3f), Color.argb(215, 226, 232, 240))
+                setColor(Color.argb(40, 0, 0, 0))
+                setStroke(DisplayUtils.dp(context, 2.5f), Color.argb(220, 255, 255, 255))
             }
         }
         BallStyle.ICON -> FrameLayout(context).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.argb(205, 22, 30, 46))
-                setStroke(DisplayUtils.dp(context, 1.5f), Color.argb(150, 96, 165, 250))
+                setColor(Color.argb(220, 10, 11, 14))
+                setStroke(DisplayUtils.dp(context, 1.5f), Color.argb(150, 255, 255, 255))
             }
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.ic_volume)
-                setColorFilter(Color.parseColor("#E2E8F0"))
+                setColorFilter(Color.WHITE)
             }, FrameLayout.LayoutParams(
                 (ballWidthPx * 0.46f).toInt(),
                 (ballHeightPx * 0.46f).toInt(),

@@ -63,6 +63,16 @@ enum class EdgeSide(val label: String) {
     }
 }
 
+enum class ShakeMode(val label: String) {
+    STRICT("Strict (back-and-forth)"),
+    QUICK("Quick (single flick)");
+
+    companion object {
+        fun fromName(value: String?): ShakeMode =
+            entries.firstOrNull { it.name == value } ?: STRICT
+    }
+}
+
 class Prefs(context: Context) {
     val sp: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -200,6 +210,10 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(K_SHAKE_ENABLED, false)
         set(v) = sp.edit().putBoolean(K_SHAKE_ENABLED, v).apply()
 
+    var shakeMode: ShakeMode
+        get() = ShakeMode.fromName(sp.getString(K_SHAKE_MODE, ShakeMode.STRICT.name))
+        set(v) = sp.edit().putString(K_SHAKE_MODE, v.name).apply()
+
     var shakeSensitivity: Int
         get() = sp.getInt(K_SHAKE_SENS, 5).coerceIn(1, 10)
         set(v) = sp.edit().putInt(K_SHAKE_SENS, v.coerceIn(1, 10)).apply()
@@ -300,6 +314,7 @@ class Prefs(context: Context) {
         const val K_POPUP_DISMISS = "popup_dismiss"
 
         const val K_SHAKE_ENABLED = "shake_enabled"
+        const val K_SHAKE_MODE = "shake_mode"
         const val K_SHAKE_SENS = "shake_sens"
         const val K_SHAKE_COOLDOWN = "shake_cooldown"
         const val K_SHAKE_ACTION = "shake_action"
