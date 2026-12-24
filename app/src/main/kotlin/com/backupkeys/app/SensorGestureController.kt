@@ -10,6 +10,12 @@ import android.os.PowerManager
 import android.os.SystemClock
 import kotlin.math.abs
 
+/**
+ * Battery-conscious sensor gesture controller.
+ *
+ * Caches all active configuration fields in primitive properties during [applyConfig]
+ * so [onSensorChanged] performs zero SharedPreferences lookups and zero allocations.
+ */
 class SensorGestureController(
     private val context: Context,
     private val prefs: Prefs
@@ -26,6 +32,26 @@ class SensorGestureController(
     private var accelRegistered = false
     private var currentAccelDelay = -1
     private var proxRegistered = false
+
+    // Cached config (refreshed only on applyConfig() — zero hot-path overhead)
+    private var cShakeEnabled = false
+    private var cShakeSens = 5
+    private var cShakeMode = ShakeMode.STRICT
+    private var cShakeCooldown = 1500L
+    private var cShakeAction = BackupAction.VOLUME_BAR
+
+    private var cProxEnabled = false
+    private var cProxCooldown = 1500L
+    private var cProxAction = BackupAction.LOCK_SCREEN
+
+    private var cFlipEnabled = false
+    private var cFlipCooldown = 2000L
+    private var cFlipAction = BackupAction.LOCK_SCREEN
+
+    private var cBackTapEnabled = false
+    private var cBackTapThreshold = 8.5f
+    private var cBackTapCooldown = 1500L
+    private var cBackTapAction = BackupAction.VOLUME_BAR
 
     // V2.1 Shake engine (pure Kotlin, unit-tested)
     private val shakeDetector = ShakeDetector()
@@ -63,16 +89,36 @@ class SensorGestureController(
     }
 
     fun applyConfig() {
+        // Refresh cached primitives regardless of screen state.
+        cShakeEnabled = prefs.shakeEnabled && prefs.shakeAction != BackupAction.NONE
+        cShakeSens = prefs.shakeSensitivity
+        cShakeMode = prefs.shakeMode
+        cShakeCooldown = prefs.shakeCooldownMs
+        cShakeAction = prefs.shakeAction
+
+        cProxEnabled = prefs.proxEnabled && prefs.proxAction != BackupAction.NONE
+        cProxCooldown = prefs.proxCooldownMs
+        cProxAction = prefs.proxAction
+
+        cFlipEnabled = prefs.flipEnabled && prefs.flipAction != BackupAction.NONE
+        cFlipCooldown = prefs.flipCooldownMs
+        cFlipAction = prefs.flipAction
+
+        cBackTapEnabled = prefs.backTapEnabled && prefs.backTapAction != BackupAction.NONE
+        cBackTapThreshold = 13.0f - (prefs.backTapSensitivity * 0.9f)
+        cBackTapCooldown = prefs.backTapCooldownMs
+        cBackTapAction = prefs.backTapAction
+
         if (!screenInteractive) {
             unregisterAll()
             return
         }
-        val needAccel = prefs.shakeEnabled || prefs.flipEnabled || prefs.backTapEnabled
-        val needProx = prefs.proxEnabled
+
+        val needAccel = cShakeEnabled || cFlipEnabled || cBackTapEnabled
+        val needProx = cProxEnabled
 
         if (needAccel && accelSensor != null) {
-            // V2: use SENSOR_DELAY_UI (~16 Hz) when Shake or Back-Tap is active so fast swings aren't missed.
-            val desiredDelay = if (prefs.shakeEnabled || prefs.backTapEnabled) {
+            val desiredDelay = if (cShakeEnabled || cBackTapEnabled) {
                 SensorManager.SENSOR_DELAY_UI
             } else {
                 SensorManager.SENSOR_DELAY_NORMAL
@@ -144,24 +190,13 @@ class SensorGestureController(
         val y = values[1]
         val z = values[2]
 
-        // 1. V2 Shake detector (3D linear accel + Schmitt hysteresis + axis reversal)
-        if (prefs.shakeEnabled && prefs.shakeAction != BackupAction.NONE) {
-            val fired = shakeDetector.onSample(
-                x = x,
-                y = y,
-                z = z,
-                nowMs = now,
-                sensitivity = prefs.shakeSensitivity,
-                mode = prefs.shakeMode,
-                cooldownMs = prefs.shakeCooldownMs
-            )
-            if (fired) {
-                ActionExecutor.run(context, prefs.shakeAction, haptic = true)
+        if (cShakeEnabled) {
+            if (shakeDetector.onSample(x, y, z, now, cShakeSens, cShakeMode, cShakeCooldown)) {
+                ActionExecutor.run(context, cShakeAction, haptic = true)
             }
         }
 
-        // 2. Flip face-down detector
-        if (prefs.flipEnabled && prefs.flipAction != BackupAction.NONE) {
+        if (cFlipEnabled) {
             smoothedZ = smoothedZ * 0.72f + z * 0.28f
             if (smoothedZ > 4.5f) {
                 sawFaceUp = true
@@ -169,31 +204,29 @@ class SensorGestureController(
             } else if (sawFaceUp && smoothedZ < -7.2f) {
                 if (faceDownSinceMs == 0L) {
                     faceDownSinceMs = now
-                } else if (now - faceDownSinceMs > 380L && now - lastFlipFireMs > prefs.flipCooldownMs) {
+                } else if (now - faceDownSinceMs > 380L && now - lastFlipFireMs > cFlipCooldown) {
                     sawFaceUp = false
                     faceDownSinceMs = 0L
                     lastFlipFireMs = now
-                    ActionExecutor.run(context, prefs.flipAction, haptic = true)
+                    ActionExecutor.run(context, cFlipAction, haptic = true)
                 }
             } else {
                 faceDownSinceMs = 0L
             }
         }
 
-        // 3. Back double-tap detector (experimental Z-axis sharp impulse pair)
-        if (prefs.backTapEnabled && prefs.backTapAction != BackupAction.NONE) {
+        if (cBackTapEnabled) {
             if (!zInitialized) {
                 prevZ = z
                 zInitialized = true
             } else {
                 val dz = abs(z - prevZ)
                 prevZ = z
-                val tapThreshold = 13.0f - (prefs.backTapSensitivity * 0.9f)
-                if (dz > tapThreshold && now - lastBackTapFireMs > prefs.backTapCooldownMs) {
+                if (dz > cBackTapThreshold && now - lastBackTapFireMs > cBackTapCooldown) {
                     if (firstTapSpikeMs > 0L && now - firstTapSpikeMs in 130L..480L) {
                         firstTapSpikeMs = 0L
                         lastBackTapFireMs = now
-                        ActionExecutor.run(context, prefs.backTapAction, haptic = true)
+                        ActionExecutor.run(context, cBackTapAction, haptic = true)
                     } else if (now - firstTapSpikeMs > 480L) {
                         firstTapSpikeMs = now
                     }
@@ -203,7 +236,7 @@ class SensorGestureController(
     }
 
     private fun handleProximity(distance: Float, maxRange: Float, now: Long) {
-        if (!prefs.proxEnabled || prefs.proxAction == BackupAction.NONE) return
+        if (!cProxEnabled) return
         if (audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_IN_COMMUNICATION) return
 
         val near = distance < maxRange && distance < 4.0f
@@ -213,9 +246,9 @@ class SensorGestureController(
         } else if (!near && proxIsNear) {
             proxIsNear = false
             val heldMs = now - proxNearSinceMs
-            if (heldMs in 60L..1100L && now - lastProxFireMs > prefs.proxCooldownMs) {
+            if (heldMs in 60L..1100L && now - lastProxFireMs > cProxCooldown) {
                 lastProxFireMs = now
-                ActionExecutor.run(context, prefs.proxAction, haptic = true)
+                ActionExecutor.run(context, cProxAction, haptic = true)
             }
         }
     }

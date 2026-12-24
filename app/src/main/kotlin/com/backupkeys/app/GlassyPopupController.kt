@@ -77,8 +77,10 @@ class GlassyPopupController(
         streamsExpanded = false
         selectedStream = AudioManager.STREAM_MUSIC
 
+        val reduce = UiTheme.shouldReduceEffects(context, prefs)
         val anchorRight = prefs.ballSideRight
-        val blurEnabled = prefs.popupBlurEnabled &&
+        val blurEnabled = !reduce &&
+            prefs.popupBlurEnabled &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             wm.isCrossWindowBlurEnabled
 
@@ -135,10 +137,17 @@ class GlassyPopupController(
             }
         }
 
-        card.alpha = 0f
-        card.scaleX = 0.90f
-        card.scaleY = 0.90f
-        card.translationX = DisplayUtils.dpF(context, if (anchorRight) 18f else -18f)
+        if (reduce) {
+            card.alpha = 1f
+            card.scaleX = 1f
+            card.scaleY = 1f
+            card.translationX = 0f
+        } else {
+            card.alpha = 0f
+            card.scaleX = 0.90f
+            card.scaleY = 0.90f
+            card.translationX = DisplayUtils.dpF(context, if (anchorRight) 18f else -18f)
+        }
 
         try {
             wm.addView(scrim, lp)
@@ -148,14 +157,16 @@ class GlassyPopupController(
             scrim.requestFocus()
             registerVolumeReceiver()
             card.post { refreshVolumeMeter() }
-            card.animate()
-                .alpha(1f)
-                .scaleX(1f)
-                .scaleY(1f)
-                .translationX(0f)
-                .setDuration(190L)
-                .setInterpolator(DecelerateInterpolator(2.0f))
-                .start()
+            if (!reduce) {
+                card.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .translationX(0f)
+                    .setDuration(175L)
+                    .setInterpolator(DecelerateInterpolator(2.0f))
+                    .start()
+            }
             resetAutoDismiss()
         } catch (_: Throwable) {
             rootView = null
@@ -170,7 +181,7 @@ class GlassyPopupController(
         if (dismissing) return
         dismissing = true
 
-        if (card == null) {
+        if (card == null || UiTheme.shouldReduceEffects(context, prefs)) {
             dismissImmediately()
             return
         }
@@ -258,15 +269,9 @@ class GlassyPopupController(
         val label = streamOptions.firstOrNull { it.first == selectedStream }?.second ?: "Media"
         streamToggleText?.text = "$label ${if (streamsExpanded) "▴" else "▾"}"
 
-        val track = volumeTrack ?: return
         val fill = volumeFill ?: return
-        val trackWidth = track.width
-        if (trackWidth > 0) {
-            val targetW = ((trackWidth * pct) / 100f).toInt().coerceIn(0, trackWidth)
-            val lp = fill.layoutParams
-            lp.width = targetW
-            fill.layoutParams = lp
-        }
+        fill.pivotX = 0f
+        fill.scaleX = (pct / 100f).coerceIn(0f, 1f)
         refreshStreamChips()
     }
 
@@ -429,7 +434,12 @@ class GlassyPopupController(
             }
             volumeTrack = track
             volumeFill = fill
-            track.addView(fill, FrameLayout.LayoutParams(0, FrameLayout.LayoutParams.MATCH_PARENT))
+            track.addView(fill, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            ))
+            fill.pivotX = 0f
+            fill.scaleX = 0f
             addView(track, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 DisplayUtils.dp(context, 4f)
@@ -520,7 +530,9 @@ class GlassyPopupController(
             setColor(fill)
             setStroke(DisplayUtils.dp(context, 1f), stroke)
         }
-        attachPressFeedback(this)
+        if (!UiTheme.shouldReduceEffects(context, prefs)) {
+            attachPressFeedback(this)
+        }
         setOnClickListener { onClick() }
         addView(ImageView(context).apply {
             setImageResource(iconRes)
@@ -551,7 +563,9 @@ class GlassyPopupController(
             setColor(Color.parseColor("#16181E"))
             setStroke(DisplayUtils.dp(context, 1f), Color.parseColor("#262A34"))
         }
-        attachPressFeedback(this)
+        if (!UiTheme.shouldReduceEffects(context, prefs)) {
+            attachPressFeedback(this)
+        }
         setOnClickListener { onClick() }
         addView(ImageView(context).apply {
             setImageResource(iconRes)

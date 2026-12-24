@@ -110,6 +110,10 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(K_SERVICE_ENABLED, true)
         set(v) = sp.edit().putBoolean(K_SERVICE_ENABLED, v).apply()
 
+    var lowEndMode: Boolean
+        get() = sp.getBoolean(K_LOW_END_MODE, false)
+        set(v) = sp.edit().putBoolean(K_LOW_END_MODE, v).apply()
+
     var startOnBoot: Boolean
         get() = sp.getBoolean(K_START_ON_BOOT, false)
         set(v) = sp.edit().putBoolean(K_START_ON_BOOT, v).apply()
@@ -431,6 +435,7 @@ class Prefs(context: Context) {
         const val K_ONBOARDING_DONE = "onboarding_done"
         const val K_ACCENT_THEME = "accent_theme"
         const val K_SERVICE_ENABLED = "service_enabled"
+        const val K_LOW_END_MODE = "low_end_mode"
         const val K_START_ON_BOOT = "start_on_boot"
         const val K_HAPTICS = "haptics"
         const val K_BALL_ENABLED = "ball_enabled"

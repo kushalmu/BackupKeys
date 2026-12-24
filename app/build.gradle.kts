@@ -1,6 +1,27 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
 }
+
+val keystoreProps = Properties().apply {
+  val f = rootProject.file("keystore.properties")
+  if (f.exists()) f.inputStream().use(::load)
+}
+
+val releaseStoreFile: String? =
+  System.getenv("RELEASE_STORE_FILE") ?: keystoreProps.getProperty("storeFile")
+val releaseStorePassword: String? =
+  System.getenv("RELEASE_STORE_PASSWORD") ?: keystoreProps.getProperty("storePassword")
+val releaseKeyAlias: String? =
+  System.getenv("RELEASE_KEY_ALIAS") ?: keystoreProps.getProperty("keyAlias")
+val releaseKeyPassword: String? =
+  System.getenv("RELEASE_KEY_PASSWORD") ?: keystoreProps.getProperty("keyPassword")
+
+val hasReleaseSigning = !releaseStoreFile.isNullOrBlank() &&
+  !releaseStorePassword.isNullOrBlank() &&
+  !releaseKeyAlias.isNullOrBlank() &&
+  !releaseKeyPassword.isNullOrBlank()
 
 android {
   namespace = "com.backupkeys.app"
@@ -10,8 +31,19 @@ android {
     applicationId = "com.backupkeys.app"
     minSdk = 28
     targetSdk = 36
-    versionCode = 4
-    versionName = "2.2"
+    versionCode = 5
+    versionName = "2.3"
+  }
+
+  signingConfigs {
+    if (hasReleaseSigning) {
+      create("release") {
+        storeFile = file(releaseStoreFile!!)
+        storePassword = releaseStorePassword
+        keyAlias = releaseKeyAlias
+        keyPassword = releaseKeyPassword
+      }
+    }
   }
 
   buildTypes {
@@ -19,7 +51,11 @@ android {
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      signingConfig = signingConfigs.getByName("debug")
+      signingConfig = if (hasReleaseSigning) {
+        signingConfigs.getByName("release")
+      } else {
+        signingConfigs.getByName("debug")
+      }
     }
     debug {
       isMinifyEnabled = false

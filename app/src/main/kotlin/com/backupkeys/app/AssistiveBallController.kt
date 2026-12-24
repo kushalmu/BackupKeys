@@ -178,12 +178,18 @@ class AssistiveBallController(
         isIdle = false
         val v = visual ?: return
         val activeAlpha = prefs.ballActiveAlpha / 100f
-        v.animate()
-            .alpha(activeAlpha)
-            .translationX(0f)
-            .setDuration(140L)
-            .setInterpolator(DecelerateInterpolator())
-            .start()
+        v.animate().cancel()
+        if (UiTheme.shouldReduceEffects(context, prefs)) {
+            v.alpha = activeAlpha
+            v.translationX = 0f
+        } else {
+            v.animate()
+                .alpha(activeAlpha)
+                .translationX(0f)
+                .setDuration(130L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        }
         if (scheduleIdle) {
             scheduleIdleTimer()
         }
@@ -203,12 +209,18 @@ class AssistiveBallController(
         isIdle = true
         val idleAlpha = prefs.ballIdleAlpha / 100f
         val tuckTx = computeTuckTranslationX()
-        v.animate()
-            .alpha(idleAlpha)
-            .translationX(tuckTx)
-            .setDuration(260L)
-            .setInterpolator(DecelerateInterpolator())
-            .start()
+        v.animate().cancel()
+        if (UiTheme.shouldReduceEffects(context, prefs)) {
+            v.alpha = idleAlpha
+            v.translationX = tuckTx
+        } else {
+            v.animate()
+                .alpha(idleAlpha)
+                .translationX(tuckTx)
+                .setDuration(240L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        }
     }
 
     private fun computeTuckTranslationX(): Float {
@@ -266,14 +278,18 @@ class AssistiveBallController(
         private var gestureConsumed = false
         private var moved = false
         private var wasIdleOnDown = false
+        private var cachedScreenW = 0
+        private var cachedScreenH = 0
 
         override fun onTouch(v: View, event: MotionEvent): Boolean {
             val params = lp ?: return false
             val view = container ?: return false
-            val (screenW, screenH) = DisplayUtils.screenSize(context)
 
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    val (sw, sh) = DisplayUtils.screenSize(context)
+                    cachedScreenW = sw
+                    cachedScreenH = sh
                     wasIdleOnDown = isIdle
                     wakeBall(scheduleIdle = false)
                     downRawX = event.rawX
@@ -340,8 +356,8 @@ class AssistiveBallController(
                             return true
                         }
                         isDragging = true
-                        params.x = (startLpX + dx).toInt().coerceIn(0, (screenW - params.width).coerceAtLeast(0))
-                        params.y = (startLpY + dy).toInt().coerceIn(0, (screenH - ballHeightPx).coerceAtLeast(0))
+                        params.x = (startLpX + dx).toInt().coerceIn(0, (cachedScreenW - params.width).coerceAtLeast(0))
+                        params.y = (startLpY + dy).toInt().coerceIn(0, (cachedScreenH - ballHeightPx).coerceAtLeast(0))
                         try {
                             wm.updateViewLayout(view, params)
                         } catch (_: Throwable) {

@@ -7,6 +7,19 @@ Ultra-lightweight, zero-bloat Android substitute for physical **Volume Up / Down
 - **Minimum Android:** Android 9 (API 28)
 - **Minimal permissions:** `VIBRATE`, `SYSTEM_ALERT_WINDOW`, `FOREGROUND_SERVICE` (`specialUse`), `POST_NOTIFICATIONS`, optional `RECEIVE_BOOT_COMPLETED`, and an optional minimal Device Admin (`<force-lock />` only) for screen locking
 
+## What's New in v2.3
+
+- **Built for Low-End & Lag-Free Use**
+  - **Zero-layout live meters** — both the Glassy Popup volume bar and the Settings Shake meter now animate with GPU `scaleX` / `translationX` instead of triggering `requestLayout()` every frame.
+  - **Zero WindowManager thrash** — sliders commit preferences on release (updating the preview live at 60 fps while dragging instead of destroying & re-adding overlays 40×/sec).
+  - **Zero-allocation sensor hot path** — `SensorGestureController` caches active settings in plain primitives so `onSensorChanged` performs zero `SharedPreferences` lookups or enum allocations.
+  - **Scroll-preserving renders** — removed heavy `LayoutTransition` bulk teardowns and preserved `scrollY` across toggles.
+  - **Lite / Low-end mode** — auto-detects `ActivityManager.isLowRamDevice` and disabled system animators (plus a manual toggle) to disable live blur and UI animations.
+  - **Cached screen bounds** during Assistive Ball dragging.
+- **Modular `UiTheme.kt`** — shared OLED tokens and lightweight view helpers.
+- **CI/CD & Release Signing** — added GitHub Actions workflows ([`ci.yml`](.github/workflows/ci.yml) & [`release.yml`](.github/workflows/release.yml)) with `SHA256SUMS.txt` generation and optional release keystore signing via GitHub Secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) or local `keystore.properties` (gitignored).
+- **Expanded Tests** — 11 pure-JVM unit tests in `ShakeDetectorTest`.
+
 ## What's New in v2.2
 
 - **First-Run Setup & Presets** — Minimal 2-step OLED setup flow (`Display over other apps` → pick a starter preset: **Minimal**, **One-Handed**, or **Broken Buttons**). Replayable anytime from the footer.

@@ -101,4 +101,42 @@ class ShakeDetectorTest {
         // Single opposite swing long after should NOT pair with the expired peak
         assertFalse(d.onSample(-16f, 0f, 9.81f, t, 5, ShakeMode.STRICT, 1500L))
     }
+
+    @Test
+    fun quickModeEnforcesCooldown() {
+        val d = ShakeDetector()
+        var t = settleGravity(d)
+        assertTrue(d.onSample(18f, 0f, 9.81f, t, 5, ShakeMode.QUICK, 1500L)); t += 180L
+        assertFalse(d.onSample(0f, 0f, 9.81f, t, 5, ShakeMode.QUICK, 1500L)); t += 120L
+        assertFalse(d.onSample(-18f, 0f, 9.81f, t, 5, ShakeMode.QUICK, 1500L))
+    }
+
+    @Test
+    fun resetClearsPendingPeakAndCooldown() {
+        val d = ShakeDetector()
+        var t = settleGravity(d)
+        assertTrue(d.onSample(18f, 0f, 9.81f, t, 5, ShakeMode.QUICK, 5000L))
+        d.reset()
+        t = settleGravity(d, startMs = t + 100L)
+        assertTrue(d.onSample(18f, 0f, 9.81f, t, 5, ShakeMode.QUICK, 5000L))
+    }
+
+    @Test
+    fun sensitivityClampsSafelyToBounds() {
+        assertEquals(ShakeDetector.thresholdFor(1), ShakeDetector.thresholdFor(-5), 0.001f)
+        assertEquals(ShakeDetector.thresholdFor(10), ShakeDetector.thresholdFor(99), 0.001f)
+    }
+
+    @Test
+    fun ignoresContinuousSingleSideJitter() {
+        val d = ShakeDetector()
+        var t = settleGravity(d)
+        // Hold a steady high value without returning below hysteresis threshold
+        var fires = 0
+        repeat(15) {
+            if (d.onSample(16f, 0f, 9.81f, t, 5, ShakeMode.STRICT, 1500L)) fires++
+            t += 60L
+        }
+        assertEquals(0, fires)
+    }
 }

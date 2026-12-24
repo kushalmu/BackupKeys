@@ -1,7 +1,6 @@
 package com.backupkeys.app
 
 import android.Manifest
-import android.animation.LayoutTransition
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
@@ -41,28 +40,30 @@ import kotlin.math.sqrt
 class MainActivity : Activity() {
 
     private lateinit var prefs: Prefs
+    private lateinit var scrollView: ScrollView
     private lateinit var rootContainer: LinearLayout
     private var expandedSections = mutableSetOf("ball", "sensors")
     private var previewBallIdle = false
     private var ballPreviewVisual: View? = null
     private var onboardingStep = 0
+    private var reduceEffects = false
 
     private val accentColor: Int get() = prefs.accentTheme.accentColor
     private val onAccentColor: Int get() = prefs.accentTheme.onAccentColor
 
-    // OLED CRED / Airbnb palette (zero continuous GPU effects, pure black saves AMOLED power)
-    private val bgOled = Color.BLACK
-    private val cardFill = Color.parseColor("#0C0D10")
-    private val cardBorder = Color.parseColor("#1E2128")
-    private val surfaceElevated = Color.parseColor("#16181E")
-    private val hairline = Color.parseColor("#1A1D24")
-    private val inkPrimary = Color.WHITE
-    private val inkSecondary = Color.parseColor("#8E929B")
-    private val inkMuted = Color.parseColor("#5C616C")
-    private val mint = Color.parseColor("#2EE59D")
-    private val amber = Color.parseColor("#F5B841")
-    private val coral = Color.parseColor("#FF5A5F")
-    private val ice = Color.parseColor("#5EB1FF")
+    // Shared OLED CRED / Airbnb palette from UiTheme
+    private val bgOled = UiTheme.BG_OLED
+    private val cardFill = UiTheme.CARD_FILL
+    private val cardBorder = UiTheme.CARD_BORDER
+    private val surfaceElevated = UiTheme.SURFACE_ELEVATED
+    private val hairline = UiTheme.HAIRLINE
+    private val inkPrimary = UiTheme.INK_PRIMARY
+    private val inkSecondary = UiTheme.INK_SECONDARY
+    private val inkMuted = UiTheme.INK_MUTED
+    private val mint = UiTheme.MINT
+    private val amber = UiTheme.AMBER
+    private val coral = UiTheme.CORAL
+    private val ice = UiTheme.ICE
 
     // Live Shake Calibration Meter (only active while resumed AND Sensors card is expanded)
     private var sensorManager: SensorManager? = null
@@ -118,14 +119,10 @@ class MainActivity : Activity() {
             isFillViewport = true
             overScrollMode = View.OVER_SCROLL_NEVER
         }
+        scrollView = scroll
 
         rootContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutTransition = LayoutTransition().apply {
-                setDuration(160L)
-                disableTransitionType(LayoutTransition.APPEARING)
-                disableTransitionType(LayoutTransition.DISAPPEARING)
-            }
             setPadding(dp(18f), dp(16f), dp(18f), dp(36f))
         }
 
@@ -205,30 +202,27 @@ class MainActivity : Activity() {
         val threshold = SensorGestureController.shakeThreshold(prefs.shakeSensitivity)
         val crossed = liveMag >= threshold
 
+        // Zero-layout GPU transforms (no requestLayout() per sensor sample = lag-free on low-end phones).
         val w = track.width
         if (w > 0) {
-            val fillLp = fill.layoutParams
-            fillLp.width = ((liveMag.coerceIn(0f, maxScale) / maxScale) * w).toInt()
-            fill.layoutParams = fillLp
-
+            fill.pivotX = 0f
+            fill.scaleX = (liveMag / maxScale).coerceIn(0f, 1f)
             (fill.background as? GradientDrawable)?.setColor(if (crossed) mint else inkPrimary)
-
-            val mLp = marker.layoutParams as FrameLayout.LayoutParams
-            mLp.marginStart = ((threshold.coerceIn(0f, maxScale) / maxScale) * w).toInt()
-                .coerceIn(0, (w - dp(2f)).coerceAtLeast(0))
-            marker.layoutParams = mLp
+            val markerX = ((threshold.coerceIn(0f, maxScale) / maxScale) * w)
+                .coerceIn(0f, (w - dp(2f)).coerceAtLeast(0).toFloat())
+            marker.translationX = markerX
         }
 
-        readout.text = String.format(
-            "%.1f  /  threshold %.1f m/s²  (peak %.1f)",
-            liveMag,
-            threshold,
-            meterPeakG
-        )
+        val live10 = (liveMag * 10f).toInt()
+        val thr10 = (threshold * 10f).toInt()
+        val peak10 = (meterPeakG * 10f).toInt()
+        readout.text = "${live10 / 10}.${live10 % 10}  /  threshold ${thr10 / 10}.${thr10 % 10} m/s²  (peak ${peak10 / 10}.${peak10 % 10})"
         readout.setTextColor(if (crossed) mint else inkSecondary)
     }
 
     private fun render() {
+        val prevScrollY = if (::scrollView.isInitialized) scrollView.scrollY else 0
+        reduceEffects = UiTheme.shouldReduceEffects(this, prefs)
         meterTrack = null
         meterFill = null
         meterMarker = null
@@ -253,6 +247,9 @@ class MainActivity : Activity() {
         addTilesAndWidgetsSection()
         addFooter()
 
+        if (prevScrollY > 0 && ::scrollView.isInitialized) {
+            scrollView.post { scrollView.scrollTo(0, prevScrollY) }
+        }
         syncShakeMeter()
     }
 
@@ -481,7 +478,7 @@ class MainActivity : Activity() {
 
             // Minimal version pill
             addView(TextView(this@MainActivity).apply {
-                text = "v2.2"
+                text = "v2.3"
                 setTextColor(inkSecondary)
                 textSize = 11f
                 letterSpacing = 0.06f
@@ -763,6 +760,17 @@ class MainActivity : Activity() {
                 subtitle = "Restores overlays automatically after a phone restart",
                 checked = prefs.startOnBoot
             ) { prefs.startOnBoot = it })
+
+            addView(rowDivider(dp(6f)))
+
+            addView(switchRow(
+                title = "Lite / Low-end mode",
+                subtitle = "Disables live blur & UI animations for maximum smoothness",
+                checked = prefs.lowEndMode
+            ) {
+                prefs.lowEndMode = it
+                render()
+            })
         }
         rootContainer.addView(card, cardGap(dp(16f)))
     }
@@ -794,16 +802,30 @@ class MainActivity : Activity() {
                 prefs.ballSize = BallSize.entries[it]; render()
             }
         })
-        body.addView(sliderRow("Active opacity", 10, 100, prefs.ballActiveAlpha, { "$it%" }) {
-            prefs.ballActiveAlpha = it
-            previewBallIdle = false
-            updateBallPreview()
-        })
-        body.addView(sliderRow("Idle opacity", 0, 100, prefs.ballIdleAlpha, { if (it == 0) "0% invisible" else "$it%" }) {
-            prefs.ballIdleAlpha = it
-            previewBallIdle = true
-            updateBallPreview()
-        })
+        body.addView(sliderRow(
+            title = "Active opacity",
+            min = 10,
+            max = 100,
+            value = prefs.ballActiveAlpha,
+            format = { "$it%" },
+            onDrag = { v ->
+                previewBallIdle = false
+                ballPreviewVisual?.alpha = v / 100f
+            },
+            onChange = { prefs.ballActiveAlpha = it }
+        ))
+        body.addView(sliderRow(
+            title = "Idle opacity",
+            min = 0,
+            max = 100,
+            value = prefs.ballIdleAlpha,
+            format = { if (it == 0) "0% invisible" else "$it%" },
+            onDrag = { v ->
+                previewBallIdle = true
+                ballPreviewVisual?.alpha = v / 100f
+            },
+            onChange = { prefs.ballIdleAlpha = it }
+        ))
         body.addView(pickerRow("Idle timeout", formatTimeout(prefs.ballIdleTimeoutMs)) {
             val opts = listOf(2000L, 3000L, 5000L, 10000L, 30000L, 0L)
             showChoiceDialog("Idle Timeout", opts.map(::formatTimeout)) {
@@ -1010,11 +1032,16 @@ class MainActivity : Activity() {
         }
         val fill = View(this).apply {
             background = pillDrawable(inkPrimary, inkPrimary, 99f)
+            pivotX = 0f
+            scaleX = 0f
         }
         val marker = View(this).apply {
             setBackgroundColor(amber)
         }
-        track.addView(fill, FrameLayout.LayoutParams(0, FrameLayout.LayoutParams.MATCH_PARENT))
+        track.addView(fill, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
         track.addView(marker, FrameLayout.LayoutParams(dp(2f), FrameLayout.LayoutParams.MATCH_PARENT))
         meterTrack = track
         meterFill = fill
@@ -1144,7 +1171,7 @@ class MainActivity : Activity() {
         })
 
         rootContainer.addView(TextView(this).apply {
-            text = "BackupKeys v2.2  ·  by KUSHAL"
+            text = "BackupKeys v2.3  ·  by KUSHAL"
             gravity = Gravity.CENTER
             setTextColor(inkMuted)
             textSize = 11f
@@ -1288,6 +1315,7 @@ class MainActivity : Activity() {
         max: Int,
         value: Int,
         format: (Int) -> String,
+        onDrag: ((Int) -> Unit)? = null,
         onChange: (Int) -> Unit
     ): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -1311,6 +1339,7 @@ class MainActivity : Activity() {
             addView(valTv)
         })
 
+        // Commit SharedPreferences on release to avoid rebuilding WindowManager overlays on every drag pixel.
         addView(SeekBar(this@MainActivity).apply {
             this.max = max - min
             progress = (value - min).coerceIn(0, max - min)
@@ -1322,10 +1351,12 @@ class MainActivity : Activity() {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
                     val actual = min + p
                     valTv.text = format(actual)
-                    if (fromUser) onChange(actual)
+                    if (fromUser) onDrag?.invoke(actual)
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) = Unit
-                override fun onStopTrackingTouch(sb: SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    sb?.let { onChange(min + it.progress) }
+                }
             })
         })
     }
@@ -1378,11 +1409,8 @@ class MainActivity : Activity() {
         setPadding(0, dp(12f), 0, dp(2f))
     }
 
-    private fun makeCard(strokeColor: Int = cardBorder): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        background = pillDrawable(cardFill, strokeColor, 22f)
-        setPadding(dp(18f), dp(16f), dp(18f), dp(16f))
-    }
+    private fun makeCard(strokeColor: Int = cardBorder): LinearLayout =
+        UiTheme.makeCard(this, strokeColor)
 
     private fun makeButton(
         label: String,
@@ -1390,51 +1418,20 @@ class MainActivity : Activity() {
         fill: Int,
         stroke: Int,
         onClick: () -> Unit
-    ): TextView = TextView(this).apply {
-        text = label
-        gravity = Gravity.CENTER
-        setTextColor(textColor)
-        textSize = 12.5f
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        background = pillDrawable(fill, stroke, 14f)
-        setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
-        attachPressScale(this, 0.96f)
-        setOnClickListener { onClick() }
-    }
+    ): TextView = UiTheme.makeButton(this, label, textColor, fill, stroke, reduceEffects, onClick)
 
-    @SuppressLint("ClickableViewAccessibility")
     private fun attachPressScale(view: View, scale: Float) {
-        view.setOnTouchListener { v, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> v.animate().scaleX(scale).scaleY(scale).setDuration(75L).start()
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()
-            }
-            false
-        }
+        if (!reduceEffects) UiTheme.attachPressScale(view, scale)
     }
 
     private fun pillDrawable(fill: Int, stroke: Int, radiusDp: Float): GradientDrawable =
-        GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dpF(radiusDp)
-            setColor(fill)
-            setStroke(dp(1f), stroke)
-        }
+        UiTheme.pillDrawable(this, fill, stroke, radiusDp)
 
-    private fun rowDivider(vMargin: Int = dp(4f)): View = View(this).apply {
-        setBackgroundColor(hairline)
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f)).apply {
-            topMargin = vMargin
-            bottomMargin = vMargin
-        }
-    }
+    private fun rowDivider(vMargin: Int = dp(4f)): View =
+        UiTheme.rowDivider(this, vMargin)
 
     private fun cardGap(bottomPx: Int): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = bottomPx }
+        UiTheme.cardGap(bottomPx)
 
     private fun pinWidget(providerClass: Class<*>) {
         val mgr = AppWidgetManager.getInstance(this)
