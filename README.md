@@ -7,6 +7,13 @@ Ultra-lightweight, zero-bloat Android substitute for physical **Volume Up / Down
 - **Minimum Android:** Android 9 (API 28)
 - **Minimal permissions:** `VIBRATE`, `SYSTEM_ALERT_WINDOW`, `FOREGROUND_SERVICE` (`specialUse`), `POST_NOTIFICATIONS`, optional `RECEIVE_BOOT_COMPLETED`, and an optional minimal Device Admin (`<force-lock />` only) for screen locking
 
+## What's New in v2.2
+
+- **First-Run Setup & Presets** — Minimal 2-step OLED setup flow (`Display over other apps` → pick a starter preset: **Minimal**, **One-Handed**, or **Broken Buttons**). Replayable anytime from the footer.
+- **Multi-Stream Glassy Popup** — Tap the `Media ▾` pill inside the popup to switch live volume control between **Media**, **Ring**, **Alarm**, and **Call**.
+- **Accent Theme Swatches** — Keep CRED monochrome white as default, or pick **Ice**, **Mint**, or **Coral** across the UI, Assistive Ball, and Glassy Popup.
+- **JSON Export / Import** — Back up and restore all settings via Android's built-in file picker (SAF) — zero storage permissions required.
+
 ## What's New in v2.1
 
 - **Reliability & Android Polish** — Optional **Start on boot** receiver, **Battery Optimization check** with one-tap App Info link, **System Gesture Exclusion** on edge strips (so edge swipes don't fight the Back gesture), and a **Pause/Resume Quick Settings Tile**.

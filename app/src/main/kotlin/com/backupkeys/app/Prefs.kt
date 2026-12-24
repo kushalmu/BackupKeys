@@ -2,6 +2,8 @@ package com.backupkeys.app
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.graphics.Color
+import org.json.JSONObject
 
 enum class BackupAction(val label: String) {
     NONE("None"),
@@ -73,11 +75,37 @@ enum class ShakeMode(val label: String) {
     }
 }
 
+enum class AccentTheme(val label: String, val accentColor: Int, val onAccentColor: Int) {
+    MONO("Mono", Color.WHITE, Color.BLACK),
+    ICE("Ice", Color.parseColor("#5EB1FF"), Color.parseColor("#041221")),
+    MINT("Mint", Color.parseColor("#2EE59D"), Color.parseColor("#041C13")),
+    CORAL("Coral", Color.parseColor("#FF6B6F"), Color.parseColor("#1E0607"));
+
+    companion object {
+        fun fromName(value: String?): AccentTheme =
+            entries.firstOrNull { it.name == value } ?: MONO
+    }
+}
+
+enum class StarterPreset(val title: String, val summary: String) {
+    MINIMAL("Minimal", "Right edge swipe only · invisible tint · slide volume"),
+    ONE_HANDED("One-Handed", "Floating ball + Glassy Popup · double-tap locks"),
+    BROKEN_BUTTONS("Broken Buttons", "Ball + both edges + Shake enabled for full control")
+}
+
 class Prefs(context: Context) {
     val sp: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     // General
+    var onboardingDone: Boolean
+        get() = sp.getBoolean(K_ONBOARDING_DONE, false)
+        set(v) = sp.edit().putBoolean(K_ONBOARDING_DONE, v).apply()
+
+    var accentTheme: AccentTheme
+        get() = AccentTheme.fromName(sp.getString(K_ACCENT_THEME, AccentTheme.MONO.name))
+        set(v) = sp.edit().putString(K_ACCENT_THEME, v.name).apply()
+
     var serviceEnabled: Boolean
         get() = sp.getBoolean(K_SERVICE_ENABLED, true)
         set(v) = sp.edit().putBoolean(K_SERVICE_ENABLED, v).apply()
@@ -280,13 +308,128 @@ class Prefs(context: Context) {
     fun anySensorEnabled(): Boolean =
         shakeEnabled || proxEnabled || flipEnabled || backTapEnabled
 
+    fun applyPreset(preset: StarterPreset) {
+        when (preset) {
+            StarterPreset.MINIMAL -> {
+                ballEnabled = false
+                edgeEnabled = true
+                edgeSide = EdgeSide.RIGHT
+                edgeTopPercent = 28
+                edgeHeightPercent = 34
+                edgeWidthDp = 20
+                edgeTintAlpha = 0
+                edgeSlideVolume = true
+                edgeExcludeBackGesture = true
+                edgeSwipeInAction = BackupAction.VOLUME_BAR
+                edgeDoubleTapAction = BackupAction.NONE
+                edgeLongPressAction = BackupAction.LOCK_SCREEN
+                shakeEnabled = false
+                proxEnabled = false
+                flipEnabled = false
+                backTapEnabled = false
+            }
+            StarterPreset.ONE_HANDED -> {
+                ballEnabled = true
+                ballStyle = BallStyle.DOT
+                ballSize = BallSize.MEDIUM
+                ballActiveAlpha = 90
+                ballIdleAlpha = 28
+                ballIdleTimeoutMs = 3000L
+                ballTuckMode = TuckMode.PEEK
+                ballLocked = false
+                ballTapAction = BackupAction.GLASSY_POPUP
+                ballDoubleTapAction = BackupAction.LOCK_SCREEN
+                ballLongPressAction = BackupAction.TOGGLE_MUTE
+                ballSwipeInAction = BackupAction.VOLUME_BAR
+                edgeEnabled = false
+                shakeEnabled = false
+                proxEnabled = false
+                flipEnabled = false
+                backTapEnabled = false
+            }
+            StarterPreset.BROKEN_BUTTONS -> {
+                ballEnabled = true
+                ballStyle = BallStyle.PILL
+                ballSize = BallSize.MEDIUM
+                ballActiveAlpha = 95
+                ballIdleAlpha = 35
+                ballIdleTimeoutMs = 5000L
+                ballTuckMode = TuckMode.PEEK
+                ballLocked = false
+                ballTapAction = BackupAction.GLASSY_POPUP
+                ballDoubleTapAction = BackupAction.LOCK_SCREEN
+                ballLongPressAction = BackupAction.TOGGLE_MUTE
+                ballSwipeInAction = BackupAction.VOLUME_BAR
+                edgeEnabled = true
+                edgeSide = EdgeSide.BOTH
+                edgeTopPercent = 22
+                edgeHeightPercent = 34
+                edgeWidthDp = 20
+                edgeTintAlpha = 10
+                edgeSlideVolume = true
+                edgeExcludeBackGesture = true
+                edgeSwipeInAction = BackupAction.VOLUME_BAR
+                edgeLongPressAction = BackupAction.LOCK_SCREEN
+                shakeEnabled = true
+                shakeMode = ShakeMode.STRICT
+                shakeSensitivity = 5
+                shakeCooldownMs = 1500L
+                shakeAction = BackupAction.VOLUME_BAR
+            }
+        }
+    }
+
+    fun exportJson(): String {
+        val obj = JSONObject()
+        obj.put("schema", 1)
+        for ((k, v) in sp.all) {
+            if (k == K_ONBOARDING_DONE) continue
+            when (v) {
+                is Boolean -> obj.put(k, JSONObject().put("t", "b").put("v", v))
+                is Int -> obj.put(k, JSONObject().put("t", "i").put("v", v))
+                is Long -> obj.put(k, JSONObject().put("t", "l").put("v", v))
+                is Float -> obj.put(k, JSONObject().put("t", "f").put("v", v.toDouble()))
+                is String -> obj.put(k, JSONObject().put("t", "s").put("v", v))
+            }
+        }
+        return obj.toString(2)
+    }
+
+    fun importJson(raw: String): Boolean {
+        return try {
+            val obj = JSONObject(raw)
+            val editor = sp.edit()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                if (key == "schema" || key == K_ONBOARDING_DONE) continue
+                val entry = obj.optJSONObject(key) ?: continue
+                when (entry.optString("t")) {
+                    "b" -> editor.putBoolean(key, entry.getBoolean("v"))
+                    "i" -> editor.putInt(key, entry.getInt("v"))
+                    "l" -> editor.putLong(key, entry.getLong("v"))
+                    "f" -> editor.putFloat(key, entry.getDouble("v").toFloat())
+                    "s" -> editor.putString(key, entry.getString("v"))
+                }
+            }
+            editor.putBoolean(K_ONBOARDING_DONE, true)
+            editor.apply()
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun resetDefaults() {
-        sp.edit().clear().apply()
+        val keepOnboarding = onboardingDone
+        sp.edit().clear().putBoolean(K_ONBOARDING_DONE, keepOnboarding).apply()
     }
 
     companion object {
         private const val PREFS_NAME = "backupkeys_prefs"
 
+        const val K_ONBOARDING_DONE = "onboarding_done"
+        const val K_ACCENT_THEME = "accent_theme"
         const val K_SERVICE_ENABLED = "service_enabled"
         const val K_START_ON_BOOT = "start_on_boot"
         const val K_HAPTICS = "haptics"

@@ -37,8 +37,20 @@ class GlassyPopupController(
     private var volumeFill: View? = null
     private var volumeTrack: View? = null
     private var volumePctText: TextView? = null
+    private var streamToggleText: TextView? = null
+    private var streamRowView: LinearLayout? = null
+    private var streamChips = mutableMapOf<Int, TextView>()
+    private var streamsExpanded = false
+    private var selectedStream = AudioManager.STREAM_MUSIC
     private var volumeReceiverRegistered = false
     private val autoDismissRunnable = Runnable { dismiss() }
+
+    private val streamOptions = listOf(
+        AudioManager.STREAM_MUSIC to "Media",
+        AudioManager.STREAM_RING to "Ring",
+        AudioManager.STREAM_ALARM to "Alarm",
+        AudioManager.STREAM_VOICE_CALL to "Call"
+    )
 
     private val volumeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -62,6 +74,8 @@ class GlassyPopupController(
             return
         }
         dismissImmediately()
+        streamsExpanded = false
+        selectedStream = AudioManager.STREAM_MUSIC
 
         val anchorRight = prefs.ballSideRight
         val blurEnabled = prefs.popupBlurEnabled &&
@@ -91,7 +105,7 @@ class GlassyPopupController(
 
         val card = buildCard(blurEnabled)
         val cardLp = FrameLayout.LayoutParams(
-            DisplayUtils.dp(context, 244f),
+            DisplayUtils.dp(context, 252f),
             FrameLayout.LayoutParams.WRAP_CONTENT
         ).apply {
             gravity = (if (anchorRight) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL
@@ -181,6 +195,9 @@ class GlassyPopupController(
         volumeFill = null
         volumeTrack = null
         volumePctText = null
+        streamToggleText = null
+        streamRowView = null
+        streamChips.clear()
         dismissing = false
         if (view != null) {
             try {
@@ -221,11 +238,26 @@ class GlassyPopupController(
         }
     }
 
+    private fun adjustSelectedStream(direction: Int) {
+        if (prefs.hapticsEnabled) {
+            ActionExecutor.tick(context)
+        }
+        try {
+            audio.adjustStreamVolume(selectedStream, direction, AudioManager.FLAG_SHOW_UI)
+        } catch (_: Throwable) {
+            audio.adjustVolume(direction, AudioManager.FLAG_SHOW_UI)
+        }
+        handler.postDelayed({ refreshVolumeMeter() }, 60L)
+    }
+
     private fun refreshVolumeMeter() {
-        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val current = audio.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, max)
+        val max = audio.getStreamMaxVolume(selectedStream).coerceAtLeast(1)
+        val current = audio.getStreamVolume(selectedStream).coerceIn(0, max)
         val pct = (current * 100) / max
         volumePctText?.text = "$pct%"
+        val label = streamOptions.firstOrNull { it.first == selectedStream }?.second ?: "Media"
+        streamToggleText?.text = "$label ${if (streamsExpanded) "▴" else "▾"}"
+
         val track = volumeTrack ?: return
         val fill = volumeFill ?: return
         val trackWidth = track.width
@@ -235,16 +267,35 @@ class GlassyPopupController(
             lp.width = targetW
             fill.layoutParams = lp
         }
+        refreshStreamChips()
+    }
+
+    private fun refreshStreamChips() {
+        val theme = prefs.accentTheme
+        for ((streamId, chip) in streamChips) {
+            val active = streamId == selectedStream
+            chip.setTextColor(if (active) theme.onAccentColor else Color.parseColor("#9CA3AF"))
+            chip.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = DisplayUtils.dpF(context, 10f)
+                setColor(if (active) theme.accentColor else Color.parseColor("#16181E"))
+                setStroke(
+                    DisplayUtils.dp(context, 1f),
+                    if (active) theme.accentColor else Color.parseColor("#262A34")
+                )
+            }
+        }
     }
 
     private fun buildCard(blurEnabled: Boolean): LinearLayout {
+        val theme = prefs.accentTheme
         val cardBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = DisplayUtils.dpF(context, 28f)
             colors = if (blurEnabled) {
-                intArrayOf(Color.argb(188, 12, 13, 16), Color.argb(170, 0, 0, 0))
+                intArrayOf(Color.argb(190, 12, 13, 16), Color.argb(172, 0, 0, 0))
             } else {
-                intArrayOf(Color.argb(242, 12, 13, 16), Color.argb(240, 0, 0, 0))
+                intArrayOf(Color.argb(244, 12, 13, 16), Color.argb(242, 0, 0, 0))
             }
             orientation = GradientDrawable.Orientation.TOP_BOTTOM
             setStroke(DisplayUtils.dp(context, 1f), Color.argb(48, 255, 255, 255))
@@ -255,7 +306,7 @@ class GlassyPopupController(
             background = cardBg
             setPadding(
                 DisplayUtils.dp(context, 16f),
-                DisplayUtils.dp(context, 15f),
+                DisplayUtils.dp(context, 14f),
                 DisplayUtils.dp(context, 16f),
                 DisplayUtils.dp(context, 16f)
             )
@@ -266,28 +317,53 @@ class GlassyPopupController(
                 true
             }
 
-            // Minimal OLED Header + Live Volume %
+            // Minimal OLED Header + Stream switcher chip + Live Volume %
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 val dot = View(context).apply {
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
-                        setColor(Color.parseColor("#2EE59D"))
+                        setColor(theme.accentColor)
                     }
                 }
                 addView(dot, LinearLayout.LayoutParams(
                     DisplayUtils.dp(context, 6f),
                     DisplayUtils.dp(context, 6f)
                 ))
-                addView(TextView(context).apply {
-                    text = "BACKUPKEYS"
-                    setTextColor(Color.parseColor("#8E929B"))
+
+                val streamPill = TextView(context).apply {
+                    text = "Media ▾"
+                    setTextColor(Color.parseColor("#CBD5E1"))
                     textSize = 10.5f
-                    letterSpacing = 0.14f
+                    letterSpacing = 0.06f
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                    setPadding(DisplayUtils.dp(context, 8f), 0, 0, 0)
-                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = DisplayUtils.dpF(context, 99f)
+                        setColor(Color.parseColor("#16181E"))
+                        setStroke(DisplayUtils.dp(context, 1f), Color.parseColor("#262A34"))
+                    }
+                    setPadding(
+                        DisplayUtils.dp(context, 9f),
+                        DisplayUtils.dp(context, 3f),
+                        DisplayUtils.dp(context, 9f),
+                        DisplayUtils.dp(context, 3f)
+                    )
+                    setOnClickListener {
+                        resetAutoDismiss()
+                        streamsExpanded = !streamsExpanded
+                        streamRowView?.visibility = if (streamsExpanded) View.VISIBLE else View.GONE
+                        refreshVolumeMeter()
+                    }
+                }
+                streamToggleText = streamPill
+                addView(streamPill, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginStart = DisplayUtils.dp(context, 8f) })
+
+                addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
 
                 val pctTv = TextView(context).apply {
                     text = "0%"
@@ -305,6 +381,37 @@ class GlassyPopupController(
                 bottomMargin = DisplayUtils.dp(context, 8f)
             })
 
+            // Expandable Multi-Stream Selector Row (Media / Ring / Alarm / Call)
+            val streamsRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                visibility = View.GONE
+                streamOptions.forEachIndexed { idx, (streamId, label) ->
+                    val chip = TextView(context).apply {
+                        text = label
+                        gravity = Gravity.CENTER
+                        textSize = 10.5f
+                        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                        setPadding(0, DisplayUtils.dp(context, 6f), 0, DisplayUtils.dp(context, 6f))
+                        setOnClickListener {
+                            resetAutoDismiss()
+                            selectedStream = streamId
+                            refreshVolumeMeter()
+                        }
+                    }
+                    streamChips[streamId] = chip
+                    addView(chip, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (idx < streamOptions.lastIndex) marginEnd = DisplayUtils.dp(context, 5f)
+                    })
+                }
+            }
+            streamRowView = streamsRow
+            addView(streamsRow, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = DisplayUtils.dp(context, 10f)
+            })
+
             // Sleek live volume progress bar
             val track = FrameLayout(context).apply {
                 background = GradientDrawable().apply {
@@ -317,7 +424,7 @@ class GlassyPopupController(
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = DisplayUtils.dpF(context, 99f)
-                    setColor(Color.WHITE)
+                    setColor(theme.accentColor)
                 }
             }
             volumeTrack = track
@@ -330,14 +437,14 @@ class GlassyPopupController(
                 bottomMargin = DisplayUtils.dp(context, 14f)
             })
 
-            // Primary CRED-style Monochrome CTA: Volume Bar
+            // Primary Accent CTA: Volume Bar
             addView(buildWideButton(
                 iconRes = R.drawable.ic_volume,
                 label = "Volume Bar",
-                tint = Color.BLACK,
-                labelColor = Color.BLACK,
-                fill = Color.WHITE,
-                stroke = Color.WHITE
+                tint = theme.onAccentColor,
+                labelColor = theme.onAccentColor,
+                fill = theme.accentColor,
+                stroke = theme.accentColor
             ) {
                 dismissImmediately()
                 ActionExecutor.run(context, BackupAction.VOLUME_BAR, haptic = true)
@@ -348,27 +455,24 @@ class GlassyPopupController(
                 bottomMargin = DisplayUtils.dp(context, 9f)
             })
 
-            // Volume -, Mute, Volume +
+            // Volume -, Mute, Volume + (bound to selected stream)
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 addView(buildIconButton(R.drawable.ic_minus, "Volume down") {
                     resetAutoDismiss()
-                    ActionExecutor.run(context, BackupAction.VOLUME_DOWN, haptic = true)
-                    handler.postDelayed({ refreshVolumeMeter() }, 60L)
+                    adjustSelectedStream(AudioManager.ADJUST_LOWER)
                 }, LinearLayout.LayoutParams(0, DisplayUtils.dp(context, 46f), 1f).apply {
                     marginEnd = DisplayUtils.dp(context, 7f)
                 })
                 addView(buildIconButton(R.drawable.ic_mute, "Toggle mute") {
                     resetAutoDismiss()
-                    ActionExecutor.run(context, BackupAction.TOGGLE_MUTE, haptic = true)
-                    handler.postDelayed({ refreshVolumeMeter() }, 60L)
+                    adjustSelectedStream(AudioManager.ADJUST_TOGGLE_MUTE)
                 }, LinearLayout.LayoutParams(0, DisplayUtils.dp(context, 46f), 1f).apply {
                     marginEnd = DisplayUtils.dp(context, 7f)
                 })
                 addView(buildIconButton(R.drawable.ic_plus, "Volume up") {
                     resetAutoDismiss()
-                    ActionExecutor.run(context, BackupAction.VOLUME_UP, haptic = true)
-                    handler.postDelayed({ refreshVolumeMeter() }, 60L)
+                    adjustSelectedStream(AudioManager.ADJUST_RAISE)
                 }, LinearLayout.LayoutParams(0, DisplayUtils.dp(context, 46f), 1f))
             }, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,

@@ -129,43 +129,47 @@ class AssistiveBallController(
         }
     }
 
-    private fun buildVisual(style: BallStyle): View = when (style) {
-        BallStyle.DOT -> View(context).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.argb(215, 10, 11, 14))
-                setStroke(DisplayUtils.dp(context, 1.5f), Color.argb(175, 255, 255, 255))
+    private fun buildVisual(style: BallStyle): View {
+        val accent = prefs.accentTheme.accentColor
+        val strokeColor = Color.argb(185, Color.red(accent), Color.green(accent), Color.blue(accent))
+        return when (style) {
+            BallStyle.DOT -> View(context).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.argb(215, 10, 11, 14))
+                    setStroke(DisplayUtils.dp(context, 1.5f), strokeColor)
+                }
             }
-        }
-        BallStyle.PILL -> View(context).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = DisplayUtils.dpF(context, 99f)
-                setColor(Color.argb(215, 12, 13, 16))
-                setStroke(DisplayUtils.dp(context, 1.5f), Color.argb(190, 255, 255, 255))
+            BallStyle.PILL -> View(context).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = DisplayUtils.dpF(context, 99f)
+                    setColor(Color.argb(215, 12, 13, 16))
+                    setStroke(DisplayUtils.dp(context, 1.5f), strokeColor)
+                }
             }
-        }
-        BallStyle.RING -> View(context).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.argb(40, 0, 0, 0))
-                setStroke(DisplayUtils.dp(context, 2.5f), Color.argb(220, 255, 255, 255))
+            BallStyle.RING -> View(context).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.argb(40, 0, 0, 0))
+                    setStroke(DisplayUtils.dp(context, 2.5f), Color.argb(225, Color.red(accent), Color.green(accent), Color.blue(accent)))
+                }
             }
-        }
-        BallStyle.ICON -> FrameLayout(context).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.argb(220, 10, 11, 14))
-                setStroke(DisplayUtils.dp(context, 1.5f), Color.argb(150, 255, 255, 255))
+            BallStyle.ICON -> FrameLayout(context).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.argb(220, 10, 11, 14))
+                    setStroke(DisplayUtils.dp(context, 1.5f), strokeColor)
+                }
+                addView(ImageView(context).apply {
+                    setImageResource(R.drawable.ic_volume)
+                    setColorFilter(accent)
+                }, FrameLayout.LayoutParams(
+                    (ballWidthPx * 0.46f).toInt(),
+                    (ballHeightPx * 0.46f).toInt(),
+                    Gravity.CENTER
+                ))
             }
-            addView(ImageView(context).apply {
-                setImageResource(R.drawable.ic_volume)
-                setColorFilter(Color.WHITE)
-            }, FrameLayout.LayoutParams(
-                (ballWidthPx * 0.46f).toInt(),
-                (ballHeightPx * 0.46f).toInt(),
-                Gravity.CENTER
-            ))
         }
     }
 

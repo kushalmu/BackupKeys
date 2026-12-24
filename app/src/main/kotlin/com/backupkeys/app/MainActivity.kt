@@ -45,6 +45,10 @@ class MainActivity : Activity() {
     private var expandedSections = mutableSetOf("ball", "sensors")
     private var previewBallIdle = false
     private var ballPreviewVisual: View? = null
+    private var onboardingStep = 0
+
+    private val accentColor: Int get() = prefs.accentTheme.accentColor
+    private val onAccentColor: Int get() = prefs.accentTheme.onAccentColor
 
     // OLED CRED / Airbnb palette (zero continuous GPU effects, pure black saves AMOLED power)
     private val bgOled = Color.BLACK
@@ -232,9 +236,15 @@ class MainActivity : Activity() {
         ballPreviewVisual = null
 
         rootContainer.removeAllViews()
+        if (!prefs.onboardingDone) {
+            stopShakeMeter()
+            renderOnboarding()
+            return
+        }
         addHeader()
         addHeroCard()
         addQuickActionsStrip()
+        addAppearanceAndPresetsCard()
         addReliabilityCard()
         addBallSection()
         addEdgeSection()
@@ -244,6 +254,205 @@ class MainActivity : Activity() {
         addFooter()
 
         syncShakeMeter()
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data?.data == null) return
+        val uri = data.data ?: return
+        when (requestCode) {
+            REQ_EXPORT -> {
+                try {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(prefs.exportJson().toByteArray(Charsets.UTF_8))
+                    }
+                    Toast.makeText(this, "Settings exported", Toast.LENGTH_SHORT).show()
+                } catch (_: Throwable) {
+                    Toast.makeText(this, "Export failed", Toast.LENGTH_SHORT).show()
+                }
+            }
+            REQ_IMPORT -> {
+                try {
+                    val raw = contentResolver.openInputStream(uri)?.use { inp ->
+                        inp.bufferedReader(Charsets.UTF_8).readText()
+                    } ?: ""
+                    if (prefs.importJson(raw)) {
+                        BackupKeysService.instance?.applyConfig()
+                        Toast.makeText(this, "Settings imported", Toast.LENGTH_SHORT).show()
+                        render()
+                    } else {
+                        Toast.makeText(this, "Invalid BackupKeys file", Toast.LENGTH_SHORT).show()
+                    }
+                } catch (_: Throwable) {
+                    Toast.makeText(this, "Import failed", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun renderOnboarding() {
+        val canDraw = Settings.canDrawOverlays(this)
+        val lockReady = LockAdminReceiver.isActive(this)
+
+        rootContainer.addView(TextView(this).apply {
+            text = "BACKUPKEYS  ·  STEP ${onboardingStep + 1} OF 2"
+            setTextColor(inkMuted)
+            textSize = 10.5f
+            letterSpacing = 0.20f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setPadding(dp(2f), dp(28f), dp(2f), dp(12f))
+        })
+
+        if (onboardingStep == 0) {
+            rootContainer.addView(TextView(this).apply {
+                text = "Replace broken\nbuttons cleanly."
+                setTextColor(inkPrimary)
+                textSize = 30f
+                letterSpacing = -0.025f
+                setLineSpacing(dp(2f).toFloat(), 1f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setPadding(dp(2f), 0, dp(2f), dp(10f))
+            })
+            rootContainer.addView(TextView(this).apply {
+                text = "Zero AccessibilityService. Zero internet. Pure OLED black."
+                setTextColor(inkSecondary)
+                textSize = 13.5f
+                setPadding(dp(2f), 0, dp(2f), dp(24f))
+            })
+
+            val permCard = makeCard().apply {
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(TextView(this@MainActivity).apply {
+                            text = "Display over other apps"
+                            setTextColor(inkPrimary)
+                            textSize = 14.5f
+                        })
+                        addView(TextView(this@MainActivity).apply {
+                            text = "Required for ball, edge strips & popup"
+                            setTextColor(inkSecondary)
+                            textSize = 12f
+                        })
+                    }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    addView(makeButton(
+                        label = if (canDraw) "Granted ✓" else "Grant",
+                        textColor = if (canDraw) mint else onAccentColor,
+                        fill = if (canDraw) surfaceElevated else accentColor,
+                        stroke = if (canDraw) Color.parseColor("#224234") else accentColor
+                    ) {
+                        if (!canDraw) {
+                            startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:$packageName")
+                                )
+                            )
+                        }
+                    }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38f)))
+                })
+
+                addView(rowDivider(dp(12f)))
+
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(TextView(this@MainActivity).apply {
+                            text = "Screen Lock (optional)"
+                            setTextColor(inkPrimary)
+                            textSize = 14.5f
+                        })
+                        addView(TextView(this@MainActivity).apply {
+                            text = "Minimal force-lock Device Admin only"
+                            setTextColor(inkSecondary)
+                            textSize = 12f
+                        })
+                    }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    addView(makeButton(
+                        label = if (lockReady) "Ready ✓" else "Enable",
+                        textColor = if (lockReady) mint else inkPrimary,
+                        fill = surfaceElevated,
+                        stroke = if (lockReady) Color.parseColor("#224234") else Color.parseColor("#2A2E38")
+                    ) {
+                        if (!lockReady) {
+                            startActivity(LockAdminReceiver.createEnableIntent(this@MainActivity))
+                        }
+                    }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38f)))
+                })
+            }
+            rootContainer.addView(permCard, cardGap(dp(20f)))
+
+            rootContainer.addView(makeButton(
+                label = "Continue  →",
+                textColor = onAccentColor,
+                fill = accentColor,
+                stroke = accentColor
+            ) {
+                onboardingStep = 1
+                render()
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48f)))
+        } else {
+            rootContainer.addView(TextView(this).apply {
+                text = "Pick your\nstarter setup."
+                setTextColor(inkPrimary)
+                textSize = 30f
+                letterSpacing = -0.025f
+                setLineSpacing(dp(2f).toFloat(), 1f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setPadding(dp(2f), 0, dp(2f), dp(10f))
+            })
+            rootContainer.addView(TextView(this).apply {
+                text = "You can customize every gesture, slider, and color anytime."
+                setTextColor(inkSecondary)
+                textSize = 13.5f
+                setPadding(dp(2f), 0, dp(2f), dp(22f))
+            })
+
+            StarterPreset.entries.forEach { preset ->
+                val pCard = makeCard().apply {
+                    attachPressScale(this, 0.98f)
+                    setOnClickListener {
+                        prefs.applyPreset(preset)
+                        prefs.onboardingDone = true
+                        ensureServiceState()
+                        Toast.makeText(this@MainActivity, "${preset.title} preset applied", Toast.LENGTH_SHORT).show()
+                        render()
+                    }
+                    addView(TextView(this@MainActivity).apply {
+                        text = preset.title
+                        setTextColor(inkPrimary)
+                        textSize = 17f
+                        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    })
+                    addView(TextView(this@MainActivity).apply {
+                        text = preset.summary
+                        setTextColor(inkSecondary)
+                        textSize = 12.5f
+                        setPadding(0, dp(4f), 0, 0)
+                    })
+                }
+                rootContainer.addView(pCard, cardGap(dp(12f)))
+            }
+
+            rootContainer.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(makeButton("← Back", inkSecondary, cardFill, cardBorder) {
+                    onboardingStep = 0
+                    render()
+                }, LinearLayout.LayoutParams(0, dp(44f), 1f).apply { marginEnd = dp(8f) })
+                addView(makeButton("Skip setup", inkPrimary, surfaceElevated, cardBorder) {
+                    prefs.onboardingDone = true
+                    ensureServiceState()
+                    render()
+                }, LinearLayout.LayoutParams(0, dp(44f), 1f))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8f)
+            })
+        }
     }
 
     private fun addHeader() {
@@ -272,7 +481,7 @@ class MainActivity : Activity() {
 
             // Minimal version pill
             addView(TextView(this@MainActivity).apply {
-                text = "v2.1"
+                text = "v2.2"
                 setTextColor(inkSecondary)
                 textSize = 11f
                 letterSpacing = 0.06f
@@ -348,9 +557,9 @@ class MainActivity : Activity() {
                         running -> "Stop service"
                         else -> "Start service"
                     },
-                    textColor = if (!canDraw || !running) Color.BLACK else inkPrimary,
-                    fill = if (!canDraw || !running) inkPrimary else surfaceElevated,
-                    stroke = if (!canDraw || !running) inkPrimary else Color.parseColor("#2A2E38")
+                    textColor = if (!canDraw || !running) onAccentColor else inkPrimary,
+                    fill = if (!canDraw || !running) accentColor else surfaceElevated,
+                    stroke = if (!canDraw || !running) accentColor else Color.parseColor("#2A2E38")
                 ) {
                     when {
                         !canDraw -> startActivity(
@@ -435,6 +644,71 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(0, dp(44f), 1f))
         }, cardGap(dp(18f)))
 
+        addSectionLabel("APPEARANCE & PRESETS")
+    }
+
+    private fun addAppearanceAndPresetsCard() {
+        val card = makeCard().apply {
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(TextView(this@MainActivity).apply {
+                    text = "Accent"
+                    setTextColor(inkPrimary)
+                    textSize = 14f
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+                AccentTheme.entries.forEach { theme ->
+                    val selected = prefs.accentTheme == theme
+                    val swatch = FrameLayout(this@MainActivity).apply {
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(theme.accentColor)
+                            setStroke(
+                                dp(if (selected) 2.5f else 1f),
+                                if (selected) Color.parseColor("#2EE59D") else Color.parseColor("#333844")
+                            )
+                        }
+                        contentDescription = theme.label
+                        attachPressScale(this, 0.90f)
+                        setOnClickListener {
+                            prefs.accentTheme = theme
+                            BackupKeysService.instance?.applyConfig()
+                            render()
+                        }
+                    }
+                    addView(swatch, LinearLayout.LayoutParams(dp(26f), dp(26f)).apply {
+                        marginStart = dp(10f)
+                    })
+                }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12f)
+            })
+
+            addView(rowDivider(dp(4f)))
+            addView(innerLabel("QUICK PRESETS"))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                StarterPreset.entries.forEachIndexed { idx, preset ->
+                    addView(makeButton(
+                        label = preset.title,
+                        textColor = inkPrimary,
+                        fill = surfaceElevated,
+                        stroke = Color.parseColor("#262A34")
+                    ) {
+                        prefs.applyPreset(preset)
+                        BackupKeysService.instance?.applyConfig()
+                        Toast.makeText(this@MainActivity, "${preset.title} applied", Toast.LENGTH_SHORT).show()
+                        render()
+                    }, LinearLayout.LayoutParams(0, dp(38f), 1f).apply {
+                        if (idx < StarterPreset.entries.lastIndex) marginEnd = dp(6f)
+                    })
+                }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6f)
+            })
+        }
+        rootContainer.addView(card, cardGap(dp(12f)))
         addSectionLabel("GESTURES & SURFACES")
     }
 
@@ -807,7 +1081,7 @@ class MainActivity : Activity() {
 
         body.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(makeButton("Pin Volume", Color.BLACK, inkPrimary, inkPrimary) {
+            addView(makeButton("Pin Volume", onAccentColor, accentColor, accentColor) {
                 pinWidget(VolumeWidgetProvider::class.java)
             }, LinearLayout.LayoutParams(0, dp(42f), 1f).apply { marginEnd = dp(8f) })
             addView(makeButton("Pin Lock", inkPrimary, surfaceElevated, Color.parseColor("#2A2E38")) {
@@ -817,6 +1091,27 @@ class MainActivity : Activity() {
     }
 
     private fun addFooter() {
+        // Export / Import JSON backup (zero storage permission via SAF)
+        rootContainer.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(makeButton("Export JSON", inkPrimary, cardFill, cardBorder) {
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_TITLE, "backupkeys-settings.json")
+                }
+                startActivityForResult(intent, REQ_EXPORT)
+            }, LinearLayout.LayoutParams(0, dp(42f), 1f).apply { marginEnd = dp(8f) })
+            addView(makeButton("Import JSON", inkPrimary, cardFill, cardBorder) {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain"))
+                }
+                startActivityForResult(intent, REQ_IMPORT)
+            }, LinearLayout.LayoutParams(0, dp(42f), 1f))
+        }, cardGap(dp(10f)))
+
         rootContainer.addView(makeButton(
             label = "Reset all defaults",
             textColor = coral,
@@ -833,12 +1128,23 @@ class MainActivity : Activity() {
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44f)).apply {
-            topMargin = dp(8f)
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44f)))
+
+        rootContainer.addView(TextView(this).apply {
+            text = "Replay setup guide"
+            gravity = Gravity.CENTER
+            setTextColor(inkSecondary)
+            textSize = 12f
+            setPadding(0, dp(14f), 0, dp(2f))
+            setOnClickListener {
+                onboardingStep = 0
+                prefs.onboardingDone = false
+                render()
+            }
         })
 
         rootContainer.addView(TextView(this).apply {
-            text = "BackupKeys v2.1  ·  by KUSHAL"
+            text = "BackupKeys v2.2  ·  by KUSHAL"
             gravity = Gravity.CENTER
             setTextColor(inkMuted)
             textSize = 11f
@@ -945,11 +1251,11 @@ class MainActivity : Activity() {
 
         val sw = Switch(this@MainActivity).apply {
             isChecked = checked
-            thumbTintList = ColorStateList.valueOf(if (checked) Color.BLACK else Color.parseColor("#6E7380"))
-            trackTintList = ColorStateList.valueOf(if (checked) Color.WHITE else Color.parseColor("#232732"))
+            thumbTintList = ColorStateList.valueOf(if (checked) onAccentColor else Color.parseColor("#6E7380"))
+            trackTintList = ColorStateList.valueOf(if (checked) accentColor else Color.parseColor("#232732"))
             setOnCheckedChangeListener { _, isChecked ->
-                thumbTintList = ColorStateList.valueOf(if (isChecked) Color.BLACK else Color.parseColor("#6E7380"))
-                trackTintList = ColorStateList.valueOf(if (isChecked) Color.WHITE else Color.parseColor("#232732"))
+                thumbTintList = ColorStateList.valueOf(if (isChecked) onAccentColor else Color.parseColor("#6E7380"))
+                trackTintList = ColorStateList.valueOf(if (isChecked) accentColor else Color.parseColor("#232732"))
                 onChange(isChecked)
             }
         }
@@ -1008,9 +1314,9 @@ class MainActivity : Activity() {
         addView(SeekBar(this@MainActivity).apply {
             this.max = max - min
             progress = (value - min).coerceIn(0, max - min)
-            progressTintList = ColorStateList.valueOf(inkPrimary)
+            progressTintList = ColorStateList.valueOf(accentColor)
             progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#232732"))
-            thumbTintList = ColorStateList.valueOf(inkPrimary)
+            thumbTintList = ColorStateList.valueOf(accentColor)
             setPadding(0, dp(8f), 0, dp(2f))
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
@@ -1145,12 +1451,13 @@ class MainActivity : Activity() {
         val wPx = if (style == BallStyle.PILL) dp((sizeDp * 0.42f).coerceAtLeast(12f)) else dp(sizeDp)
         val hPx = if (style == BallStyle.PILL) dp(sizeDp * 1.4f) else dp(sizeDp)
 
+        val strokeColor = Color.argb(185, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
         val previewView: View = when (style) {
             BallStyle.DOT -> View(this).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(Color.argb(215, 10, 11, 14))
-                    setStroke(dp(1.5f), Color.argb(175, 255, 255, 255))
+                    setStroke(dp(1.5f), strokeColor)
                 }
             }
             BallStyle.PILL -> View(this).apply {
@@ -1158,25 +1465,25 @@ class MainActivity : Activity() {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = dpF(99f)
                     setColor(Color.argb(215, 12, 13, 16))
-                    setStroke(dp(1.5f), Color.argb(190, 255, 255, 255))
+                    setStroke(dp(1.5f), strokeColor)
                 }
             }
             BallStyle.RING -> View(this).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(Color.argb(40, 0, 0, 0))
-                    setStroke(dp(2.5f), Color.argb(220, 255, 255, 255))
+                    setStroke(dp(2.5f), Color.argb(225, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
                 }
             }
             BallStyle.ICON -> FrameLayout(this).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(Color.argb(220, 10, 11, 14))
-                    setStroke(dp(1.5f), Color.argb(150, 255, 255, 255))
+                    setStroke(dp(1.5f), strokeColor)
                 }
                 addView(ImageView(this@MainActivity).apply {
                     setImageResource(R.drawable.ic_volume)
-                    setColorFilter(Color.WHITE)
+                    setColorFilter(accentColor)
                 }, FrameLayout.LayoutParams(
                     (wPx * 0.46f).toInt(),
                     (hPx * 0.46f).toInt(),
@@ -1252,4 +1559,9 @@ class MainActivity : Activity() {
 
     private fun dp(value: Float): Int = DisplayUtils.dp(this, value)
     private fun dpF(value: Float): Float = DisplayUtils.dpF(this, value)
+
+    companion object {
+        private const val REQ_EXPORT = 401
+        private const val REQ_IMPORT = 402
+    }
 }
