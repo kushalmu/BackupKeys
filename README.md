@@ -7,6 +7,12 @@ Ultra-lightweight, zero-bloat Android substitute for physical **Volume Up / Down
 - **Minimum Android:** Android 9 (API 28)
 - **Minimal permissions:** `VIBRATE`, `SYSTEM_ALERT_WINDOW`, `FOREGROUND_SERVICE` (`specialUse`), `POST_NOTIFICATIONS`, optional `RECEIVE_BOOT_COMPLETED`, and an optional minimal Device Admin (`<force-lock />` only) for screen locking
 
+## What's New in v2.4.0
+
+- **Interactive Gesture Practice Tour** — 4-step OLED try-it walkthrough (`GestureTourDialog.kt`) covering **Assistive Ball** (Tap / Double-tap / Hold), **Edge Swipe Strip** (Swipe inward / Slide volume), **Proximity Wave** (live distance & earpiece finder), and **Flip Face-Down** (live Z-axis orientation).
+- **Direct Card Launchers** — open any step directly from the Assistive Ball, Edge Strips, Proximity, Flip, or the quick **Gesture Tour** button.
+- **Haptic Feedback moved cleanly** into the Reliability card alongside Start on Boot & Lite mode.
+
 ## What's New in v2.4
 
 - **Precision Back-Tap Engine (`BackTapDetector`)** — 50 Hz `SENSOR_DELAY_GAME` (only while Back Tap is ON & screen is ON; 0% when locked/off), **optional Gyroscope veto** (auto-used when hardware present), high-pass baseline, Z-axis dominance, quiet-before gate, peak-and-settle hysteresis, same-polarity rebound rejection, drop ceiling, and tap-amplitude similarity matching.

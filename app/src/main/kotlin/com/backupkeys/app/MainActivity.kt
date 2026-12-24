@@ -478,7 +478,7 @@ class MainActivity : Activity() {
 
             // Minimal version pill
             addView(TextView(this@MainActivity).apply {
-                text = "v2.4"
+                text = "v2.4.0"
                 setTextColor(inkSecondary)
                 textSize = 11f
                 letterSpacing = 0.06f
@@ -630,14 +630,12 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(0, dp(44f), 1f).apply { marginEnd = dp(8f) })
 
             addView(makeButton(
-                label = if (prefs.hapticsEnabled) "Haptic · ON" else "Haptic · OFF",
-                textColor = if (prefs.hapticsEnabled) ice else inkSecondary,
+                label = "Gesture Tour",
+                textColor = ice,
                 fill = cardFill,
                 stroke = cardBorder
             ) {
-                prefs.hapticsEnabled = !prefs.hapticsEnabled
-                if (prefs.hapticsEnabled) ActionExecutor.tick(this@MainActivity)
-                render()
+                GestureTourDialog.show(this@MainActivity, prefs, startStep = 0)
             }, LinearLayout.LayoutParams(0, dp(44f), 1f))
         }, cardGap(dp(18f)))
 
@@ -764,6 +762,14 @@ class MainActivity : Activity() {
             addView(rowDivider(dp(6f)))
 
             addView(switchRow(
+                title = "Haptic feedback",
+                subtitle = "Subtle vibration tick when a gesture fires",
+                checked = prefs.hapticsEnabled
+            ) { prefs.hapticsEnabled = it })
+
+            addView(rowDivider(dp(6f)))
+
+            addView(switchRow(
                 title = "Lite / Low-end mode",
                 subtitle = "Disables live blur & UI animations for maximum smoothness",
                 checked = prefs.lowEndMode
@@ -791,6 +797,12 @@ class MainActivity : Activity() {
         ) { prefs.ballEnabled = it; render() })
 
         body.addView(buildBallPreviewCard())
+        body.addView(makeButton("Practice Ball gestures  →", inkPrimary, surfaceElevated, cardBorder) {
+            GestureTourDialog.show(this, prefs, startStep = 0)
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38f)).apply {
+            topMargin = dp(4f)
+            bottomMargin = dp(6f)
+        })
         body.addView(rowDivider())
         body.addView(pickerRow("Style", prefs.ballStyle.label) {
             showChoiceDialog("Ball Style", BallStyle.entries.map { it.label }) {
@@ -873,6 +885,12 @@ class MainActivity : Activity() {
             subtitle = "Zero idle CPU · Pure passive edge handles",
             checked = prefs.edgeEnabled
         ) { prefs.edgeEnabled = it; render() })
+        body.addView(makeButton("Practice Edge swipe  →", inkPrimary, surfaceElevated, cardBorder) {
+            GestureTourDialog.show(this, prefs, startStep = 1)
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38f)).apply {
+            topMargin = dp(4f)
+            bottomMargin = dp(6f)
+        })
 
         body.addView(rowDivider())
         body.addView(pickerRow("Active edge(s)", prefs.edgeSide.label) {
@@ -991,6 +1009,11 @@ class MainActivity : Activity() {
             checked = prefs.proxEnabled
         ) { prefs.proxEnabled = it; render() })
         if (prefs.proxEnabled) {
+            body.addView(makeButton("Test Proximity sensor  →", inkPrimary, surfaceElevated, cardBorder) {
+                GestureTourDialog.show(this, prefs, startStep = 2)
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38f)).apply {
+                bottomMargin = dp(6f)
+            })
             body.addView(cooldownRow("Cooldown", prefs.proxCooldownMs) { prefs.proxCooldownMs = it; render() })
             body.addView(actionRow("Action", prefs.proxAction) { prefs.proxAction = it; render() })
         }
@@ -1003,6 +1026,11 @@ class MainActivity : Activity() {
             checked = prefs.flipEnabled
         ) { prefs.flipEnabled = it; render() })
         if (prefs.flipEnabled) {
+            body.addView(makeButton("Test Flip orientation  →", inkPrimary, surfaceElevated, cardBorder) {
+                GestureTourDialog.show(this, prefs, startStep = 3)
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38f)).apply {
+                bottomMargin = dp(6f)
+            })
             body.addView(cooldownRow("Cooldown", prefs.flipCooldownMs) { prefs.flipCooldownMs = it; render() })
             body.addView(actionRow("Action", prefs.flipAction) { prefs.flipAction = it; render() })
         }
@@ -1200,7 +1228,7 @@ class MainActivity : Activity() {
         })
 
         rootContainer.addView(TextView(this).apply {
-            text = "BackupKeys v2.4  ·  by KUSHAL"
+            text = "BackupKeys v2.4.0  ·  by KUSHAL"
             gravity = Gravity.CENTER
             setTextColor(inkMuted)
             textSize = 11f
