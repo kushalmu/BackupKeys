@@ -85,6 +85,23 @@ object ActionExecutor {
         audio.adjustVolume(direction, AudioManager.FLAG_SHOW_UI)
     }
 
+    /** Adjusts active stream volume without popping Android's system volume bar (for our custom edge pill). */
+    fun adjustVolumeStepSilent(context: Context, raise: Boolean): Int {
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val direction = if (raise) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0)
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val cur = audio.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, max)
+        return (cur * 100) / max
+    }
+
+    fun currentMediaVolumePct(context: Context): Int {
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val cur = audio.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, max)
+        return (cur * 100) / max
+    }
+
     fun tick(context: Context) {
         try {
             val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

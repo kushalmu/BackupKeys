@@ -7,6 +7,13 @@ Ultra-lightweight, zero-bloat Android substitute for physical **Volume Up / Down
 - **Minimum Android:** Android 9 (API 28)
 - **Minimal permissions:** `VIBRATE`, `SYSTEM_ALERT_WINDOW`, `FOREGROUND_SERVICE` (`specialUse`), `POST_NOTIFICATIONS`, optional `RECEIVE_BOOT_COMPLETED`, and an optional minimal Device Admin (`<force-lock />` only) for screen locking
 
+## What's New in v6 — Immersive UI
+
+- **Elastic Edge Pull Arc → Vertical Volume Pill** (`EdgeFeedbackOverlay.kt`) — pure hardware-accelerated `Canvas` Bezier curve bends out from your edge as you pull inward, then smoothly morphs into a vertical glass volume capsule with live fill and `%` readout (no duplicate system volume bar; subtle micro-haptics on each step; 0% idle cost).
+- **Assistive Ball Morph + Interactive Drag-Scrub Volume Popup** — popup springs out from the ball's exact edge/height position and retracts back on dismiss. Drag horizontally across the volume bar to scrub volume smoothly from 0% to 100%.
+- **Interactive Home Phone Preview** — drag the **Ball** (snaps left/right & vertically) and **Edge Strips** directly inside the Home phone frame to reposition them live.
+- **Smooth Transitions + Subtle Glass Shimmer** — event-driven fade/slide tab & editor transitions, plus a single subtle diagonal specular shimmer sweep on **Glossy Dreamy** surfaces (0% idle loop, automatically skipped in Lite mode). **Quiet Luxury** remains the clean OLED default.
+
 ## What's New in v5 — UI updates
 
 - **Two Curated Themes** (switch live in **Settings → Appearance → Theme**):

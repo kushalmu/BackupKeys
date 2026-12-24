@@ -19,6 +19,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -35,7 +36,7 @@ class GlassyPopupController(
     private var cardView: View? = null
     private var dismissing = false
     private var volumeFill: View? = null
-    private var volumeTrack: View? = null
+    private var volumeTrackBg: View? = null
     private var volumePctText: TextView? = null
     private var streamToggleText: TextView? = null
     private var streamRowView: LinearLayout? = null
@@ -43,6 +44,7 @@ class GlassyPopupController(
     private var streamsExpanded = false
     private var selectedStream = AudioManager.STREAM_MUSIC
     private var volumeReceiverRegistered = false
+    private var lastScrubLevel = -1
     private val autoDismissRunnable = Runnable { dismiss() }
 
     private val streamOptions = listOf(
@@ -76,8 +78,10 @@ class GlassyPopupController(
         dismissImmediately()
         streamsExpanded = false
         selectedStream = AudioManager.STREAM_MUSIC
+        lastScrubLevel = -1
 
         val reduce = UiTheme.shouldReduceEffects(context, prefs)
+        val p = UiTheme.palette(prefs, reduce)
         val anchorRight = prefs.ballSideRight
         val blurEnabled = !reduce &&
             prefs.popupBlurEnabled &&
@@ -93,7 +97,7 @@ class GlassyPopupController(
                 return super.dispatchKeyEvent(event)
             }
         }.apply {
-            setBackgroundColor(if (blurEnabled) Color.argb(64, 0, 0, 0) else Color.argb(128, 0, 0, 0))
+            setBackgroundColor(if (blurEnabled) Color.argb(60, 0, 0, 0) else Color.argb(122, 0, 0, 0))
             isFocusableInTouchMode = true
             setOnTouchListener { _, event ->
                 if (event.action == MotionEvent.ACTION_DOWN) {
@@ -105,12 +109,16 @@ class GlassyPopupController(
             }
         }
 
-        val card = buildCard(blurEnabled)
-        val cardLp = FrameLayout.LayoutParams(
-            DisplayUtils.dp(context, 252f),
-            FrameLayout.LayoutParams.WRAP_CONTENT
-        ).apply {
-            gravity = (if (anchorRight) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL
+        val card = buildCard(blurEnabled, p, reduce)
+        val (_, screenH) = DisplayUtils.screenSize(context)
+        val cardW = DisplayUtils.dp(context, 256f)
+        val estCardH = DisplayUtils.dp(context, 232f)
+        val desiredTop = (screenH * prefs.ballYFraction - estCardH * 0.5f).toInt()
+            .coerceIn(DisplayUtils.dp(context, 72f), (screenH - estCardH - DisplayUtils.dp(context, 72f)).coerceAtLeast(DisplayUtils.dp(context, 72f)))
+
+        val cardLp = FrameLayout.LayoutParams(cardW, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+            gravity = (if (anchorRight) Gravity.END else Gravity.START) or Gravity.TOP
+            topMargin = desiredTop
             marginEnd = if (anchorRight) DisplayUtils.dp(context, 18f) else 0
             marginStart = if (!anchorRight) DisplayUtils.dp(context, 18f) else 0
         }
@@ -127,9 +135,9 @@ class GlassyPopupController(
             flags,
             PixelFormat.TRANSLUCENT
         ).apply {
-            dimAmount = if (blurEnabled) 0.22f else 0.36f
+            dimAmount = if (blurEnabled) 0.20f else 0.34f
             if (blurEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                blurBehindRadius = 42
+                blurBehindRadius = 40
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
@@ -137,16 +145,12 @@ class GlassyPopupController(
             }
         }
 
-        if (reduce) {
-            card.alpha = 1f
-            card.scaleX = 1f
-            card.scaleY = 1f
-            card.translationX = 0f
-        } else {
+        // Morph out from the Assistive Ball edge!
+        if (!reduce) {
             card.alpha = 0f
-            card.scaleX = 0.90f
-            card.scaleY = 0.90f
-            card.translationX = DisplayUtils.dpF(context, if (anchorRight) 18f else -18f)
+            card.scaleX = 0.28f
+            card.scaleY = 0.28f
+            scrim.alpha = 0f
         }
 
         try {
@@ -156,22 +160,54 @@ class GlassyPopupController(
             dismissing = false
             scrim.requestFocus()
             registerVolumeReceiver()
-            card.post { refreshVolumeMeter() }
-            if (!reduce) {
-                card.animate()
-                    .alpha(1f)
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .translationX(0f)
-                    .setDuration(175L)
-                    .setInterpolator(DecelerateInterpolator(2.0f))
-                    .start()
+            card.post {
+                refreshVolumeMeter()
+                if (!reduce) {
+                    card.pivotX = if (anchorRight) card.width.toFloat() else 0f
+                    card.pivotY = card.height * 0.5f
+                    scrim.animate().alpha(1f).setDuration(150L).start()
+                    card.animate()
+                        .alpha(1f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(240L)
+                        .setInterpolator(OvershootInterpolator(1.05f))
+                        .start()
+                    if (p.style == UiStyle.GLOSSY_DREAMY) {
+                        playGlassShimmer(card)
+                    }
+                }
             }
             resetAutoDismiss()
         } catch (_: Throwable) {
             rootView = null
             cardView = null
         }
+    }
+
+    /** Single event-driven diagonal shimmer sweep for Glossy Dreamy (0% idle cost). */
+    private fun playGlassShimmer(host: FrameLayout) {
+        val shimmer = View(context).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.TRANSPARENT, Color.argb(48, 255, 255, 255), Color.TRANSPARENT)
+            )
+            rotation = 22f
+            isClickable = false
+            isFocusable = false
+        }
+        val w = host.width.coerceAtLeast(DisplayUtils.dp(context, 240f))
+        val h = host.height.coerceAtLeast(DisplayUtils.dp(context, 220f))
+        host.addView(shimmer, FrameLayout.LayoutParams(DisplayUtils.dp(context, 72f), (h * 1.6f).toInt()).apply {
+            topMargin = (-h * 0.3f).toInt()
+        })
+        shimmer.translationX = -w * 0.5f
+        shimmer.animate()
+            .translationX(w * 1.25f)
+            .setDuration(540L)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction { host.removeView(shimmer) }
+            .start()
     }
 
     fun dismiss() {
@@ -186,15 +222,17 @@ class GlassyPopupController(
             return
         }
 
+        card.pivotX = if (prefs.ballSideRight) card.width.toFloat() else 0f
+        card.pivotY = card.height * 0.5f
         card.animate()
             .alpha(0f)
-            .scaleX(0.92f)
-            .scaleY(0.92f)
-            .setDuration(120L)
-            .setInterpolator(DecelerateInterpolator())
+            .scaleX(0.32f)
+            .scaleY(0.32f)
+            .setDuration(140L)
+            .setInterpolator(DecelerateInterpolator(1.6f))
             .withEndAction { dismissImmediately() }
             .start()
-        view.animate().alpha(0f).setDuration(120L).start()
+        view.animate().alpha(0f).setDuration(140L).start()
     }
 
     private fun dismissImmediately() {
@@ -204,7 +242,7 @@ class GlassyPopupController(
         rootView = null
         cardView = null
         volumeFill = null
-        volumeTrack = null
+        volumeTrackBg = null
         volumePctText = null
         streamToggleText = null
         streamRowView = null
@@ -254,11 +292,32 @@ class GlassyPopupController(
             ActionExecutor.tick(context)
         }
         try {
-            audio.adjustStreamVolume(selectedStream, direction, AudioManager.FLAG_SHOW_UI)
+            audio.adjustStreamVolume(selectedStream, direction, 0)
         } catch (_: Throwable) {
-            audio.adjustVolume(direction, AudioManager.FLAG_SHOW_UI)
+            audio.adjustVolume(direction, 0)
         }
-        handler.postDelayed({ refreshVolumeMeter() }, 60L)
+        handler.postDelayed({ refreshVolumeMeter() }, 40L)
+    }
+
+    private fun setSelectedStreamFraction(fraction: Float) {
+        val max = audio.getStreamMaxVolume(selectedStream).coerceAtLeast(1)
+        val targetLevel = (fraction.coerceIn(0f, 1f) * max + 0.5f).toInt().coerceIn(0, max)
+        if (targetLevel != lastScrubLevel) {
+            lastScrubLevel = targetLevel
+            try {
+                audio.setStreamVolume(selectedStream, targetLevel, 0)
+            } catch (_: Throwable) {
+            }
+            if (prefs.hapticsEnabled) {
+                ActionExecutor.tick(context)
+            }
+        }
+        val pct = (targetLevel * 100) / max
+        volumePctText?.text = "$pct%"
+        volumeFill?.apply {
+            pivotX = 0f
+            scaleX = (targetLevel.toFloat() / max).coerceIn(0f, 1f)
+        }
     }
 
     private fun refreshVolumeMeter() {
@@ -269,15 +328,15 @@ class GlassyPopupController(
         val label = streamOptions.firstOrNull { it.first == selectedStream }?.second ?: "Media"
         streamToggleText?.text = "$label ${if (streamsExpanded) "▴" else "▾"}"
 
-        val fill = volumeFill ?: return
-        fill.pivotX = 0f
-        fill.scaleX = (pct / 100f).coerceIn(0f, 1f)
+        volumeFill?.apply {
+            pivotX = 0f
+            scaleX = (pct / 100f).coerceIn(0f, 1f)
+        }
         refreshStreamChips()
     }
 
     private fun refreshStreamChips() {
-        val reduce = UiTheme.shouldReduceEffects(context, prefs)
-        val p = UiTheme.palette(prefs, reduce)
+        val p = UiTheme.palette(prefs, UiTheme.shouldReduceEffects(context, prefs))
         for ((streamId, chip) in streamChips) {
             val active = streamId == selectedStream
             chip.setTextColor(if (active) p.ctaInk else p.muted)
@@ -292,9 +351,8 @@ class GlassyPopupController(
         }
     }
 
-    private fun buildCard(blurEnabled: Boolean): LinearLayout {
-        val reduce = UiTheme.shouldReduceEffects(context, prefs)
-        val p = UiTheme.palette(prefs, reduce)
+    @SuppressLint("ClickableViewAccessibility")
+    private fun buildCard(blurEnabled: Boolean, p: ThemePalette, reduce: Boolean): FrameLayout {
         val cardBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = DisplayUtils.dpF(context, p.sheetRadiusDp)
@@ -310,9 +368,8 @@ class GlassyPopupController(
             setStroke(DisplayUtils.dp(context, 1f), p.popupBorder)
         }
 
-        return LinearLayout(context).apply {
+        val inner = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg
             setPadding(
                 DisplayUtils.dp(context, 16f),
                 DisplayUtils.dp(context, 14f),
@@ -326,32 +383,23 @@ class GlassyPopupController(
                 true
             }
 
-            // Minimal OLED Header + Stream switcher chip + Live Volume %
+            // Minimal Header + Stream Switcher + Live Volume %
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                val dot = View(context).apply {
+                addView(View(context).apply {
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
                         setColor(p.accentDot)
                     }
-                }
-                addView(dot, LinearLayout.LayoutParams(
-                    DisplayUtils.dp(context, 6f),
-                    DisplayUtils.dp(context, 6f)
-                ))
+                }, LinearLayout.LayoutParams(DisplayUtils.dp(context, 6f), DisplayUtils.dp(context, 6f)))
 
                 val streamPill = TextView(context).apply {
                     text = "Media ▾"
                     setTextColor(p.muted)
-                    textSize = 11f
+                    textSize = 11.5f
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                    setPadding(
-                        DisplayUtils.dp(context, 8f),
-                        DisplayUtils.dp(context, 2f),
-                        DisplayUtils.dp(context, 8f),
-                        DisplayUtils.dp(context, 2f)
-                    )
+                    setPadding(DisplayUtils.dp(context, 8f), DisplayUtils.dp(context, 2f), DisplayUtils.dp(context, 8f), DisplayUtils.dp(context, 2f))
                     setOnClickListener {
                         resetAutoDismiss()
                         streamsExpanded = !streamsExpanded
@@ -360,30 +408,24 @@ class GlassyPopupController(
                     }
                 }
                 streamToggleText = streamPill
-                addView(streamPill, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { marginStart = DisplayUtils.dp(context, 4f) })
-
+                addView(streamPill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = DisplayUtils.dp(context, 4f)
+                })
                 addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-
                 val pctTv = TextView(context).apply {
                     text = "0%"
                     setTextColor(p.ink)
-                    textSize = 12f
+                    textSize = 12.5f
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                     fontFeatureSettings = "tnum"
                 }
                 volumePctText = pctTv
                 addView(pctTv)
-            }, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = DisplayUtils.dp(context, 9f)
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = DisplayUtils.dp(context, 6f)
             })
 
-            // Expandable Multi-Stream Selector Row (Media / Ring / Alarm / Call)
+            // Expandable Multi-Stream Row
             val streamsRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 visibility = View.GONE
@@ -397,6 +439,7 @@ class GlassyPopupController(
                         setOnClickListener {
                             resetAutoDismiss()
                             selectedStream = streamId
+                            lastScrubLevel = -1
                             refreshVolumeMeter()
                         }
                     }
@@ -407,15 +450,12 @@ class GlassyPopupController(
                 }
             }
             streamRowView = streamsRow
-            addView(streamsRow, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = DisplayUtils.dp(context, 10f)
+            addView(streamsRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = DisplayUtils.dp(context, 6f)
             })
 
-            // Sleek live volume progress bar
-            val track = FrameLayout(context).apply {
+            // Interactive Drag-Scrub Volume Bar (expands softly while scrubbing!)
+            val trackBg = FrameLayout(context).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = DisplayUtils.dpF(context, 99f)
@@ -428,63 +468,72 @@ class GlassyPopupController(
                     cornerRadius = DisplayUtils.dpF(context, 99f)
                     setColor(p.ctaFillStart)
                 }
+                pivotX = 0f
+                scaleX = 0f
             }
-            volumeTrack = track
+            volumeTrackBg = trackBg
             volumeFill = fill
-            track.addView(fill, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            ))
-            fill.pivotX = 0f
-            fill.scaleX = 0f
-            addView(track, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                DisplayUtils.dp(context, 4f)
-            ).apply {
-                bottomMargin = DisplayUtils.dp(context, 14f)
+            trackBg.addView(fill, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+
+            val scrubTouch = FrameLayout(context).apply {
+                addView(trackBg, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, DisplayUtils.dp(context, 8f), Gravity.CENTER_VERTICAL))
+                setOnTouchListener { v, ev ->
+                    resetAutoDismiss()
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            lastScrubLevel = -1
+                            if (!reduce) trackBg.animate().scaleY(1.55f).setDuration(90L).start()
+                            setSelectedStreamFraction(ev.x / v.width.coerceAtLeast(1))
+                            true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            setSelectedStreamFraction(ev.x / v.width.coerceAtLeast(1))
+                            true
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            if (!reduce) trackBg.animate().scaleY(1f).setDuration(120L).start()
+                            true
+                        }
+                        else -> false
+                    }
+                }
+            }
+            addView(scrubTouch, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, DisplayUtils.dp(context, 30f)).apply {
+                bottomMargin = DisplayUtils.dp(context, 8f)
             })
 
-            // Primary Accent CTA: Volume
+            // Primary System Volume CTA
             addView(buildWideButton(
                 iconRes = R.drawable.ic_volume,
                 label = "Volume",
                 tint = p.ctaInk,
                 labelColor = p.ctaInk,
-                bg = UiTheme.ctaDrawable(context, p)
+                bg = UiTheme.ctaDrawable(context, p),
+                reduce = reduce
             ) {
                 dismissImmediately()
                 ActionExecutor.run(context, BackupAction.VOLUME_BAR, haptic = true)
-            }, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                DisplayUtils.dp(context, 46f)
-            ).apply {
-                bottomMargin = DisplayUtils.dp(context, 9f)
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, DisplayUtils.dp(context, 46f)).apply {
+                bottomMargin = DisplayUtils.dp(context, 8f)
             })
 
-            // Volume -, Mute, Volume + (bound to selected stream)
+            // -, Mute, +
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
-                addView(buildIconButton(R.drawable.ic_minus, "Volume down", p) {
+                addView(buildIconButton(R.drawable.ic_minus, "Volume down", p, reduce) {
                     resetAutoDismiss()
                     adjustSelectedStream(AudioManager.ADJUST_LOWER)
-                }, LinearLayout.LayoutParams(0, DisplayUtils.dp(context, 46f), 1f).apply {
-                    marginEnd = DisplayUtils.dp(context, 7f)
-                })
-                addView(buildIconButton(R.drawable.ic_mute, "Toggle mute", p) {
+                }, LinearLayout.LayoutParams(0, DisplayUtils.dp(context, 44f), 1f).apply { marginEnd = DisplayUtils.dp(context, 7f) })
+                addView(buildIconButton(R.drawable.ic_mute, "Toggle mute", p, reduce) {
                     resetAutoDismiss()
                     adjustSelectedStream(AudioManager.ADJUST_TOGGLE_MUTE)
-                }, LinearLayout.LayoutParams(0, DisplayUtils.dp(context, 46f), 1f).apply {
-                    marginEnd = DisplayUtils.dp(context, 7f)
-                })
-                addView(buildIconButton(R.drawable.ic_plus, "Volume up", p) {
+                }, LinearLayout.LayoutParams(0, DisplayUtils.dp(context, 44f), 1f).apply { marginEnd = DisplayUtils.dp(context, 7f) })
+                addView(buildIconButton(R.drawable.ic_plus, "Volume up", p, reduce) {
                     resetAutoDismiss()
                     adjustSelectedStream(AudioManager.ADJUST_RAISE)
-                }, LinearLayout.LayoutParams(0, DisplayUtils.dp(context, 46f), 1f))
-            }, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = DisplayUtils.dp(context, 9f)
+                }, LinearLayout.LayoutParams(0, DisplayUtils.dp(context, 44f), 1f))
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = DisplayUtils.dp(context, 8f)
             })
 
             // Lock button
@@ -493,18 +542,17 @@ class GlassyPopupController(
                 label = "Lock",
                 tint = p.ink,
                 labelColor = p.ink,
-                bg = UiTheme.pillDrawable(context, p.surface2, p.divider, p.btnRadiusDp)
+                bg = UiTheme.pillDrawable(context, p.surface2, p.divider, p.btnRadiusDp),
+                reduce = reduce
             ) {
-                ActionExecutor.run(
-                    context,
-                    BackupAction.LOCK_SCREEN,
-                    openSettingsIfUnavailable = true,
-                    haptic = true
-                )
-            }, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                DisplayUtils.dp(context, 46f)
-            ))
+                ActionExecutor.run(context, BackupAction.LOCK_SCREEN, openSettingsIfUnavailable = true, haptic = true)
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, DisplayUtils.dp(context, 44f)))
+        }
+
+        return FrameLayout(context).apply {
+            background = cardBg
+            clipChildren = true
+            addView(inner, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
         }
     }
 
@@ -514,24 +562,18 @@ class GlassyPopupController(
         tint: Int,
         labelColor: Int,
         bg: GradientDrawable,
+        reduce: Boolean,
         onClick: () -> Unit
     ): LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER
         background = bg
-        if (!UiTheme.shouldReduceEffects(context, prefs)) {
-            attachPressFeedback(this)
-        }
+        if (!reduce) attachPressFeedback(this)
         setOnClickListener { onClick() }
         addView(ImageView(context).apply {
             setImageResource(iconRes)
             setColorFilter(tint)
-        }, LinearLayout.LayoutParams(
-            DisplayUtils.dp(context, 18f),
-            DisplayUtils.dp(context, 18f)
-        ).apply {
-            marginEnd = DisplayUtils.dp(context, 8f)
-        })
+        }, LinearLayout.LayoutParams(DisplayUtils.dp(context, 18f), DisplayUtils.dp(context, 18f)).apply { marginEnd = DisplayUtils.dp(context, 8f) })
         addView(TextView(context).apply {
             text = label
             setTextColor(labelColor)
@@ -544,22 +586,17 @@ class GlassyPopupController(
         iconRes: Int,
         desc: String,
         p: ThemePalette,
+        reduce: Boolean,
         onClick: () -> Unit
     ): FrameLayout = FrameLayout(context).apply {
         contentDescription = desc
         background = UiTheme.pillDrawable(context, p.surface2, p.divider, p.btnRadiusDp)
-        if (!UiTheme.shouldReduceEffects(context, prefs)) {
-            attachPressFeedback(this)
-        }
+        if (!reduce) attachPressFeedback(this)
         setOnClickListener { onClick() }
         addView(ImageView(context).apply {
             setImageResource(iconRes)
             setColorFilter(p.ink)
-        }, FrameLayout.LayoutParams(
-            DisplayUtils.dp(context, 20f),
-            DisplayUtils.dp(context, 20f),
-            Gravity.CENTER
-        ))
+        }, FrameLayout.LayoutParams(DisplayUtils.dp(context, 20f), DisplayUtils.dp(context, 20f), Gravity.CENTER))
     }
 
     @SuppressLint("ClickableViewAccessibility")

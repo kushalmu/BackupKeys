@@ -27,6 +27,7 @@ class EdgeStripController(
     private val doubleTapTimeout = 240L
 
     private val stripViews = mutableListOf<View>()
+    private val feedbackOverlay = EdgeFeedbackOverlay(context, prefs)
     private var previewHighlight = false
     private val endPreviewRunnable = Runnable {
         previewHighlight = false
@@ -61,6 +62,7 @@ class EdgeStripController(
 
     fun remove() {
         handler.removeCallbacks(endPreviewRunnable)
+        feedbackOverlay.detachImmediate()
         for (view in stripViews) {
             try {
                 wm.removeView(view)
@@ -185,21 +187,32 @@ class EdgeStripController(
                     if (!moved || consumed) return true
 
                     val inwardDx = if (isRight) -dx else dx
+                    if (!slidingVolume && inwardDx > 0f) {
+                        feedbackOverlay.onPull(isRight, event.rawY, inwardDx, swipeThresholdPx)
+                    }
                     if (!slidingVolume && inwardDx >= swipeThresholdPx && abs(inwardDx) > abs(dy) * 1.15f) {
                         consumed = true
+                        feedbackOverlay.release()
                         ActionExecutor.run(context, prefs.edgeSwipeInAction, haptic = true)
                         return true
                     }
 
                     if (prefs.edgeSlideVolume && (slidingVolume || abs(dy) > touchSlop * 1.5f && abs(dy) > abs(dx) * 1.2f)) {
-                        slidingVolume = true
+                        if (!slidingVolume) {
+                            slidingVolume = true
+                            feedbackOverlay.onVolume(isRight, event.rawY, ActionExecutor.currentMediaVolumePct(context))
+                        } else {
+                            feedbackOverlay.onVolume(isRight, event.rawY, ActionExecutor.currentMediaVolumePct(context))
+                        }
                         val deltaY = lastVolY - event.rawY
                         if (abs(deltaY) >= volStepPx) {
                             val steps = (deltaY / volStepPx).toInt()
                             val raise = steps > 0
+                            var lastPct = ActionExecutor.currentMediaVolumePct(context)
                             repeat(abs(steps).coerceAtMost(3)) {
-                                ActionExecutor.adjustVolumeStep(context, raise)
+                                lastPct = ActionExecutor.adjustVolumeStepSilent(context, raise)
                             }
+                            feedbackOverlay.onVolume(isRight, event.rawY, lastPct)
                             lastVolY += -steps * volStepPx
                             if (prefs.hapticsEnabled) {
                                 ActionExecutor.tick(context)
@@ -211,6 +224,7 @@ class EdgeStripController(
 
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     cancelLongPress()
+                    feedbackOverlay.release()
                     if (!moved && !consumed) {
                         val dblAction = prefs.edgeDoubleTapAction
                         if (dblAction != BackupAction.NONE) {

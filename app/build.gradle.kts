@@ -31,8 +31,8 @@ android {
     applicationId = "com.backupkeys.app"
     minSdk = 28
     targetSdk = 36
-    versionCode = 8
-    versionName = "5.0"
+    versionCode = 9
+    versionName = "6.0"
   }
 
   signingConfigs {

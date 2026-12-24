@@ -269,6 +269,11 @@ class MainActivity : Activity() {
             scrollView.post { scrollView.scrollTo(0, prevY) }
         } else {
             scrollView.post { scrollView.scrollTo(0, 0) }
+            if (!reduceEffects) {
+                contentColumn.alpha = 0f
+                contentColumn.translationX = dpF(10f)
+                contentColumn.animate().alpha(1f).translationX(0f).setDuration(165L).start()
+            }
         }
         syncShakeMeter()
     }
@@ -402,7 +407,7 @@ class MainActivity : Activity() {
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(TextView(this@MainActivity).apply {
-                text = "v5"
+                text = "v6"
                 setTextColor(p.subtle)
                 textSize = 12f
                 fontFeatureSettings = "tnum"
@@ -411,13 +416,22 @@ class MainActivity : Activity() {
 
         contentColumn.addView(pageTitle("BackupKeys"), gap(dp(20f)))
 
-        // Calm Hero Preview Sheet (shows live phone outline with active Ball & Edge strips!)
-        val hero = makeSheet().apply {
+        // Calm Hero Preview Sheet (interactive draggable Ball & Edge strips + optional Glossy Dreamy shimmer!)
+        val heroInner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(20f), dp(26f), dp(20f), dp(20f))
+            setPadding(dp(20f), dp(24f), dp(20f), dp(20f))
 
-            addView(buildPhoneOutlinePreview(), LinearLayout.LayoutParams(dp(110f), dp(192f)).apply {
-                bottomMargin = dp(24f)
+            addView(buildPhoneOutlinePreview(), LinearLayout.LayoutParams(dp(116f), dp(198f)).apply {
+                bottomMargin = dp(8f)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "Drag ball or edge to position"
+                setTextColor(p.subtle)
+                textSize = 11.5f
+                gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(18f)
             })
 
             val ctaLabel = when {
@@ -441,7 +455,15 @@ class MainActivity : Activity() {
                 }
             }, matchWrap(dp(48f)))
         }
-        contentColumn.addView(hero, gap(dp(14f)))
+        val heroFrame = FrameLayout(this).apply {
+            background = UiTheme.sheetDrawable(this@MainActivity, p)
+            clipChildren = true
+            addView(heroInner, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        if (!reduceEffects && p.style == UiStyle.GLOSSY_DREAMY) {
+            heroFrame.post { playHeroShimmer(heroFrame) }
+        }
+        contentColumn.addView(heroFrame, gap(dp(14f)))
 
         // 3 Crisp Quick Action Tiles
         contentColumn.addView(LinearLayout(this).apply {
@@ -488,7 +510,34 @@ class MainActivity : Activity() {
         contentColumn.addView(linkRow)
     }
 
+    private fun playHeroShimmer(host: FrameLayout) {
+        val w = host.width
+        val h = host.height
+        if (w <= 0 || h <= 0) return
+        val shimmer = View(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.TRANSPARENT, Color.argb(34, 255, 255, 255), Color.TRANSPARENT)
+            )
+            rotation = 22f
+            isClickable = false
+            isFocusable = false
+        }
+        host.addView(shimmer, FrameLayout.LayoutParams(dp(80f), (h * 1.6f).toInt()).apply {
+            topMargin = (-h * 0.3f).toInt()
+        })
+        shimmer.translationX = -w * 0.45f
+        shimmer.animate()
+            .translationX(w * 1.2f)
+            .setDuration(580L)
+            .withEndAction { host.removeView(shimmer) }
+            .start()
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
     private fun buildPhoneOutlinePreview(): FrameLayout {
+        val frameW = dp(116f)
+        val frameH = dp(198f)
         val frameStroke = if (p.style == UiStyle.GLOSSY_DREAMY) Color.argb(72, 255, 255, 255) else Color.parseColor("#2A2A2F")
         val screenFill = if (p.style == UiStyle.GLOSSY_DREAMY) {
             GradientDrawable(
@@ -498,7 +547,7 @@ class MainActivity : Activity() {
         } else {
             GradientDrawable().apply { setColor(Color.parseColor("#050506")) }
         }.apply {
-            cornerRadius = dpF(20f)
+            cornerRadius = dpF(22f)
             setStroke(dp(1.5f), frameStroke)
         }
 
@@ -511,32 +560,62 @@ class MainActivity : Activity() {
                 topMargin = dp(10f)
             })
 
-            // Edge strips (live preview!)
+            // Interactive Draggable Edge strips
             if (prefs.edgeEnabled) {
-                val h = (dp(192f) * (prefs.edgeHeightPercent / 100f)).toInt().coerceAtLeast(dp(18f))
-                val top = (dp(192f) * (prefs.edgeTopPercent / 100f)).toInt().coerceIn(0, (dp(192f) - h).coerceAtLeast(0))
-                val drawStrip: (Boolean) -> Unit = { isRight ->
+                val h = (frameH * (prefs.edgeHeightPercent / 100f)).toInt().coerceAtLeast(dp(20f))
+                val topInit = (frameH * (prefs.edgeTopPercent / 100f)).toInt().coerceIn(0, (frameH - h).coerceAtLeast(0))
+                val addStrip: (Boolean) -> Unit = { isRight ->
+                    var dY = 0f
+                    var startTop = topInit
                     addView(View(this@MainActivity).apply {
                         background = GradientDrawable().apply {
                             shape = GradientDrawable.RECTANGLE
-                            val r = dpF(4f)
+                            val r = dpF(5f)
                             cornerRadii = if (isRight) floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
                             else floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
                             setColor(p.ctaFillStart)
-                            alpha = 225
+                            alpha = 230
                         }
-                    }, FrameLayout.LayoutParams(dp(4f), h, Gravity.TOP or if (isRight) Gravity.END else Gravity.START).apply {
-                        topMargin = top
+                        setOnTouchListener { v, ev ->
+                            val lp = v.layoutParams as FrameLayout.LayoutParams
+                            when (ev.actionMasked) {
+                                android.view.MotionEvent.ACTION_DOWN -> {
+                                    parent?.requestDisallowInterceptTouchEvent(true)
+                                    dY = ev.rawY; startTop = lp.topMargin
+                                    true
+                                }
+                                android.view.MotionEvent.ACTION_MOVE -> {
+                                    val newTop = (startTop + (ev.rawY - dY)).toInt().coerceIn(dp(8f), (frameH - h - dp(8f)).coerceAtLeast(dp(8f)))
+                                    lp.topMargin = newTop
+                                    v.layoutParams = lp
+                                    true
+                                }
+                                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                                    parent?.requestDisallowInterceptTouchEvent(false)
+                                    val pct = ((lp.topMargin.toFloat() / frameH) * 100).toInt().coerceIn(5, 75)
+                                    prefs.edgeTopPercent = pct
+                                    BackupKeysService.instance?.flashEdgePreview()
+                                    if (prefs.hapticsEnabled) ActionExecutor.tick(this@MainActivity)
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
+                    }, FrameLayout.LayoutParams(dp(12f), h, Gravity.TOP or if (isRight) Gravity.END else Gravity.START).apply {
+                        topMargin = topInit
                     })
                 }
-                if (prefs.edgeSide == EdgeSide.LEFT || prefs.edgeSide == EdgeSide.BOTH) drawStrip(false)
-                if (prefs.edgeSide == EdgeSide.RIGHT || prefs.edgeSide == EdgeSide.BOTH) drawStrip(true)
+                if (prefs.edgeSide == EdgeSide.LEFT || prefs.edgeSide == EdgeSide.BOTH) addStrip(false)
+                if (prefs.edgeSide == EdgeSide.RIGHT || prefs.edgeSide == EdgeSide.BOTH) addStrip(true)
             }
 
-            // Assistive Ball (live preview!)
+            // Interactive Draggable Assistive Ball (snaps left/right & persists live!)
             if (prefs.ballEnabled) {
-                val bSize = dp(18f)
-                val topY = ((dp(192f) - bSize) * prefs.ballYFraction).toInt().coerceIn(dp(20f), dp(192f) - bSize - dp(8f))
+                val bSize = dp(22f)
+                val initY = ((frameH - bSize) * prefs.ballYFraction).toInt().coerceIn(dp(20f), frameH - bSize - dp(8f))
+                val initRight = prefs.ballSideRight
+                var dX = 0f; var dY = 0f
+                var startX = 0f; var startY = 0f
                 addView(FrameLayout(this@MainActivity).apply {
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
@@ -548,12 +627,37 @@ class MainActivity : Activity() {
                             shape = GradientDrawable.OVAL
                             setColor(p.accentDot)
                         }
-                    }, FrameLayout.LayoutParams(dp(5f), dp(5f), Gravity.CENTER))
-                }, FrameLayout.LayoutParams(bSize, bSize, Gravity.TOP or if (prefs.ballSideRight) Gravity.END else Gravity.START).apply {
-                    topMargin = topY
-                    marginEnd = if (prefs.ballSideRight) dp(6f) else 0
-                    marginStart = if (!prefs.ballSideRight) dp(6f) else 0
-                })
+                    }, FrameLayout.LayoutParams(dp(6f), dp(6f), Gravity.CENTER))
+                    x = if (initRight) (frameW - bSize - dp(6f)).toFloat() else dp(6f).toFloat()
+                    y = initY.toFloat()
+                    setOnTouchListener { v, ev ->
+                        when (ev.actionMasked) {
+                            android.view.MotionEvent.ACTION_DOWN -> {
+                                parent?.requestDisallowInterceptTouchEvent(true)
+                                dX = ev.rawX; dY = ev.rawY
+                                startX = v.x; startY = v.y
+                                true
+                            }
+                            android.view.MotionEvent.ACTION_MOVE -> {
+                                v.x = (startX + (ev.rawX - dX)).coerceIn(dp(4f).toFloat(), (frameW - bSize - dp(4f)).toFloat())
+                                v.y = (startY + (ev.rawY - dY)).coerceIn(dp(18f).toFloat(), (frameH - bSize - dp(8f)).toFloat())
+                                true
+                            }
+                            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                                parent?.requestDisallowInterceptTouchEvent(false)
+                                val right = (v.x + bSize / 2f) >= frameW / 2f
+                                val snapX = if (right) (frameW - bSize - dp(6f)).toFloat() else dp(6f).toFloat()
+                                if (!reduceEffects) v.animate().x(snapX).setDuration(140L).start() else v.x = snapX
+                                prefs.ballSideRight = right
+                                prefs.ballYFraction = (v.y / (frameH - bSize).coerceAtLeast(1)).coerceIn(0.08f, 0.90f)
+                                BackupKeysService.instance?.applyConfig()
+                                if (prefs.hapticsEnabled) ActionExecutor.tick(this@MainActivity)
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                }, FrameLayout.LayoutParams(bSize, bSize, Gravity.TOP or Gravity.START))
             }
         }
     }
@@ -799,7 +903,7 @@ class MainActivity : Activity() {
         contentColumn.addView(extraSheet, gap(dp(18f)))
 
         contentColumn.addView(TextView(this).apply {
-            text = "BackupKeys v5  ·  KUSHAL"
+            text = "BackupKeys v6  ·  KUSHAL"
             gravity = Gravity.CENTER
             setTextColor(p.subtle)
             textSize = 11.5f
