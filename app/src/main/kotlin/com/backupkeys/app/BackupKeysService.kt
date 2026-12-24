@@ -104,6 +104,12 @@ class BackupKeysService : Service() {
         }
     }
 
+    fun flashEdgePreview() {
+        if (::edgeController.isInitialized) {
+            edgeController.flashPreview()
+        }
+    }
+
     fun applyConfig() {
         if (!::prefs.isInitialized) return
         val canDraw = Settings.canDrawOverlays(this)

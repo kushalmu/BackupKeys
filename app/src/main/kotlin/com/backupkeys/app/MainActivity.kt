@@ -21,6 +21,7 @@ import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
@@ -28,6 +29,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -41,6 +43,8 @@ class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var rootContainer: LinearLayout
     private var expandedSections = mutableSetOf("ball", "sensors")
+    private var previewBallIdle = false
+    private var ballPreviewVisual: View? = null
 
     // OLED CRED / Airbnb palette (zero continuous GPU effects, pure black saves AMOLED power)
     private val bgOled = Color.BLACK
@@ -225,11 +229,13 @@ class MainActivity : Activity() {
         meterFill = null
         meterMarker = null
         meterReadout = null
+        ballPreviewVisual = null
 
         rootContainer.removeAllViews()
         addHeader()
         addHeroCard()
         addQuickActionsStrip()
+        addReliabilityCard()
         addBallSection()
         addEdgeSection()
         addPopupSection()
@@ -266,7 +272,7 @@ class MainActivity : Activity() {
 
             // Minimal version pill
             addView(TextView(this@MainActivity).apply {
-                text = "v2.0"
+                text = "v2.1"
                 setTextColor(inkSecondary)
                 textSize = 11f
                 letterSpacing = 0.06f
@@ -432,6 +438,61 @@ class MainActivity : Activity() {
         addSectionLabel("GESTURES & SURFACES")
     }
 
+    private fun addReliabilityCard() {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val unrestricted = pm.isIgnoringBatteryOptimizations(packageName)
+
+        val card = makeCard().apply {
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(2f), 0, dp(4f))
+
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(TextView(this@MainActivity).apply {
+                        text = if (unrestricted) "Battery unrestricted" else "Battery optimization ON"
+                        setTextColor(inkPrimary)
+                        textSize = 14f
+                    })
+                    addView(TextView(this@MainActivity).apply {
+                        text = if (unrestricted) {
+                            "Protected against aggressive OEM background kills"
+                        } else {
+                            "Set to Unrestricted so overlays stay alive reliably"
+                        }
+                        setTextColor(inkSecondary)
+                        textSize = 11.5f
+                        setPadding(0, dp(1f), 0, 0)
+                    })
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(10f)
+                })
+
+                addView(makeButton(
+                    label = if (unrestricted) "OK ✓" else "Fix",
+                    textColor = if (unrestricted) mint else Color.BLACK,
+                    fill = if (unrestricted) surfaceElevated else amber,
+                    stroke = if (unrestricted) Color.parseColor("#224234") else amber
+                ) {
+                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.parse("package:$packageName")
+                    }
+                    startActivity(intent)
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36f)))
+            })
+
+            addView(rowDivider(dp(8f)))
+
+            addView(switchRow(
+                title = "Start on boot",
+                subtitle = "Restores overlays automatically after a phone restart",
+                checked = prefs.startOnBoot
+            ) { prefs.startOnBoot = it })
+        }
+        rootContainer.addView(card, cardGap(dp(16f)))
+    }
+
     private fun addBallSection() {
         val body = addAccordionCard(
             key = "ball",
@@ -447,6 +508,7 @@ class MainActivity : Activity() {
             checked = prefs.ballEnabled
         ) { prefs.ballEnabled = it; render() })
 
+        body.addView(buildBallPreviewCard())
         body.addView(rowDivider())
         body.addView(pickerRow("Style", prefs.ballStyle.label) {
             showChoiceDialog("Ball Style", BallStyle.entries.map { it.label }) {
@@ -460,9 +522,13 @@ class MainActivity : Activity() {
         })
         body.addView(sliderRow("Active opacity", 10, 100, prefs.ballActiveAlpha, { "$it%" }) {
             prefs.ballActiveAlpha = it
+            previewBallIdle = false
+            updateBallPreview()
         })
         body.addView(sliderRow("Idle opacity", 0, 100, prefs.ballIdleAlpha, { if (it == 0) "0% invisible" else "$it%" }) {
             prefs.ballIdleAlpha = it
+            previewBallIdle = true
+            updateBallPreview()
         })
         body.addView(pickerRow("Idle timeout", formatTimeout(prefs.ballIdleTimeoutMs)) {
             val opts = listOf(2000L, 3000L, 5000L, 10000L, 30000L, 0L)
@@ -520,16 +586,24 @@ class MainActivity : Activity() {
         })
         body.addView(sliderRow("Vertical start", 5, 75, prefs.edgeTopPercent, { "$it%" }) {
             prefs.edgeTopPercent = it
+            BackupKeysService.instance?.flashEdgePreview()
         })
         body.addView(sliderRow("Strip height", 10, 75, prefs.edgeHeightPercent, { "$it%" }) {
             prefs.edgeHeightPercent = it
+            BackupKeysService.instance?.flashEdgePreview()
         })
         body.addView(sliderRow("Strip width", 10, 38, prefs.edgeWidthDp, { "$it dp" }) {
             prefs.edgeWidthDp = it
+            BackupKeysService.instance?.flashEdgePreview()
         })
         body.addView(sliderRow("Edge tint", 0, 60, prefs.edgeTintAlpha, { if (it == 0) "0% hidden" else "$it%" }) {
             prefs.edgeTintAlpha = it
         })
+        body.addView(switchRow(
+            title = "Avoid system Back gesture",
+            subtitle = "Excludes strip area from Android 10+ edge Back swipe (up to 200 dp)",
+            checked = prefs.edgeExcludeBackGesture
+        ) { prefs.edgeExcludeBackGesture = it })
         body.addView(switchRow(
             title = "Continuous slide volume",
             subtitle = "Drag up/down along the strip smoothly",
@@ -723,7 +797,7 @@ class MainActivity : Activity() {
         ) ?: return
 
         body.addView(TextView(this).apply {
-            text = "Quick Settings Tiles  ·  Notification shade → Edit → drag Volume Bar or Lock Screen.\n\n" +
+            text = "Quick Settings Tiles  ·  Notification shade → Edit → drag BackupKeys (Pause/Resume), Volume Bar, or Lock Screen.\n\n" +
                 "App Shortcuts  ·  Long-press BackupKeys icon for instant Volume, Popup, or Lock."
             setTextColor(inkSecondary)
             textSize = 12.5f
@@ -764,7 +838,7 @@ class MainActivity : Activity() {
         })
 
         rootContainer.addView(TextView(this).apply {
-            text = "BackupKeys v2.0  ·  by KUSHAL"
+            text = "BackupKeys v2.1  ·  by KUSHAL"
             gravity = Gravity.CENTER
             setTextColor(inkMuted)
             textSize = 11f
@@ -1063,6 +1137,111 @@ class MainActivity : Activity() {
         } else {
             Toast.makeText(this, "Add BackupKeys widgets from your launcher's widget picker.", Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun buildBallPreviewCard(): LinearLayout {
+        val style = prefs.ballStyle
+        val sizeDp = prefs.ballSize.sizeDp * 0.78f
+        val wPx = if (style == BallStyle.PILL) dp((sizeDp * 0.42f).coerceAtLeast(12f)) else dp(sizeDp)
+        val hPx = if (style == BallStyle.PILL) dp(sizeDp * 1.4f) else dp(sizeDp)
+
+        val previewView: View = when (style) {
+            BallStyle.DOT -> View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.argb(215, 10, 11, 14))
+                    setStroke(dp(1.5f), Color.argb(175, 255, 255, 255))
+                }
+            }
+            BallStyle.PILL -> View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dpF(99f)
+                    setColor(Color.argb(215, 12, 13, 16))
+                    setStroke(dp(1.5f), Color.argb(190, 255, 255, 255))
+                }
+            }
+            BallStyle.RING -> View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.argb(40, 0, 0, 0))
+                    setStroke(dp(2.5f), Color.argb(220, 255, 255, 255))
+                }
+            }
+            BallStyle.ICON -> FrameLayout(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.argb(220, 10, 11, 14))
+                    setStroke(dp(1.5f), Color.argb(150, 255, 255, 255))
+                }
+                addView(ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.ic_volume)
+                    setColorFilter(Color.WHITE)
+                }, FrameLayout.LayoutParams(
+                    (wPx * 0.46f).toInt(),
+                    (hPx * 0.46f).toInt(),
+                    Gravity.CENTER
+                ))
+            }
+        }
+        ballPreviewVisual = previewView
+
+        val stage = FrameLayout(this).apply {
+            background = pillDrawable(Color.parseColor("#07080A"), Color.parseColor("#1B1F27"), 14f)
+            clipChildren = true
+            addView(previewView, FrameLayout.LayoutParams(wPx, hPx, Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                marginEnd = dp(4f)
+            })
+        }
+        updateBallPreview()
+
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6f), 0, dp(6f))
+            addView(stage, LinearLayout.LayoutParams(dp(116f), dp(58f)).apply { marginEnd = dp(12f) })
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(this@MainActivity).apply {
+                    text = "LIVE PREVIEW"
+                    setTextColor(inkMuted)
+                    textSize = 9.5f
+                    letterSpacing = 0.14f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = if (previewBallIdle) "Showing idle state" else "Showing active state"
+                    setTextColor(inkSecondary)
+                    textSize = 12f
+                    setPadding(0, dp(2f), 0, dp(6f))
+                })
+                addView(makeButton(
+                    label = if (previewBallIdle) "Show active" else "Preview idle",
+                    textColor = inkPrimary,
+                    fill = surfaceElevated,
+                    stroke = Color.parseColor("#2A2E38")
+                ) {
+                    previewBallIdle = !previewBallIdle
+                    render()
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32f)))
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+    }
+
+    private fun updateBallPreview() {
+        val v = ballPreviewVisual ?: return
+        val alpha = if (previewBallIdle) prefs.ballIdleAlpha / 100f else prefs.ballActiveAlpha / 100f
+        val tuckTx = if (!previewBallIdle) {
+            0f
+        } else {
+            val w = v.layoutParams.width.toFloat()
+            when (prefs.ballTuckMode) {
+                TuckMode.NONE -> 0f
+                TuckMode.PEEK -> w * 0.56f
+                TuckMode.FULL -> w * 0.88f
+            }
+        }
+        v.animate().alpha(alpha).translationX(tuckTx).setDuration(180L).start()
     }
 
     private fun formatTimeout(ms: Long): String = when {

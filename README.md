@@ -5,7 +5,15 @@ Ultra-lightweight, zero-bloat Android substitute for physical **Volume Up / Down
 - **Pure Kotlin + native Android Views** (zero third-party runtime dependencies)
 - **No `AccessibilityService` · No `INTERNET` permission**
 - **Minimum Android:** Android 9 (API 28)
-- **Minimal permissions:** `VIBRATE`, `SYSTEM_ALERT_WINDOW`, `FOREGROUND_SERVICE` (`specialUse`), `POST_NOTIFICATIONS`, and an optional minimal Device Admin (`<force-lock />` only) for screen locking
+- **Minimal permissions:** `VIBRATE`, `SYSTEM_ALERT_WINDOW`, `FOREGROUND_SERVICE` (`specialUse`), `POST_NOTIFICATIONS`, optional `RECEIVE_BOOT_COMPLETED`, and an optional minimal Device Admin (`<force-lock />` only) for screen locking
+
+## What's New in v2.1
+
+- **Reliability & Android Polish** — Optional **Start on boot** receiver, **Battery Optimization check** with one-tap App Info link, **System Gesture Exclusion** on edge strips (so edge swipes don't fight the Back gesture), and a **Pause/Resume Quick Settings Tile**.
+- **Live Visual Previews** — Miniature **Assistive Ball live preview** (toggle Active / Idle right in Settings) and **Edge Strip highlight pulse** when dragging placement sliders.
+- **Live Volume Sync in Glassy Popup** — Syncs the volume bar immediately even when volume changes via Bluetooth or hardware buttons (only listens while popup is open).
+- **Testable Shake Engine** — Pure-Kotlin `ShakeDetector` with JUnit unit tests covering back-and-forth shakes, same-direction bumps, cooldowns, quick flicks, walking noise, and peak expiry.
+- **Open-Source Readiness** — Added MIT [`LICENSE`](LICENSE), [`PRIVACY.md`](PRIVACY.md), and a GitHub bug report template.
 
 ## What's New in v2.0
 
@@ -20,7 +28,11 @@ Ultra-lightweight, zero-bloat Android substitute for physical **Volume Up / Down
 - **Edge Swipe Strips** — Left / Right / Both configurable strips with adjustable vertical position, height, width, and tint. Supports continuous vertical slide volume plus customizable Swipe Inward, Double-tap, and Long-press actions.
 - **Glassy Popup Panel** — Opens Android's built-in volume bar, `Vol −`, `Mute / Unmute`, `Vol +`, and `Lock Screen`. Uses live cross-window blur on Android 12+ with a frosted translucent fallback on Android 9–11.
 - **Sensor Gestures** *(all OFF by default, auto-paused when the screen turns off)* — Shake, Proximity Wave (ignored during phone calls), Flip Face-Down, and experimental Back Double-Tap.
-- **0% Overhead Extras** — 2 Quick Settings Tiles (`Volume Bar`, `Lock Screen`), 3 launcher app shortcuts (`Volume`, `Popup`, `Lock`), and 2 pinnable 1×1 home screen widgets.
+- **0% Overhead Extras** — 3 Quick Settings Tiles (`BackupKeys` Pause/Resume, `Volume Bar`, `Lock Screen`), 3 launcher app shortcuts (`Volume`, `Popup`, `Lock`), and 2 pinnable 1×1 home screen widgets.
+
+## License & Privacy
+
+Licensed under the [MIT License](LICENSE). See [PRIVACY.md](PRIVACY.md) for the offline/zero-data commitment.
 
 ## Build
 

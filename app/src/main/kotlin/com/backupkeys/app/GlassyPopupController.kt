@@ -1,7 +1,10 @@
 package com.backupkeys.app
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -34,7 +37,16 @@ class GlassyPopupController(
     private var volumeFill: View? = null
     private var volumeTrack: View? = null
     private var volumePctText: TextView? = null
+    private var volumeReceiverRegistered = false
     private val autoDismissRunnable = Runnable { dismiss() }
+
+    private val volumeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == "android.media.VOLUME_CHANGED_ACTION") {
+                refreshVolumeMeter()
+            }
+        }
+    }
 
     val isShowing: Boolean
         get() = rootView != null && !dismissing
@@ -120,6 +132,7 @@ class GlassyPopupController(
             cardView = card
             dismissing = false
             scrim.requestFocus()
+            registerVolumeReceiver()
             card.post { refreshVolumeMeter() }
             card.animate()
                 .alpha(1f)
@@ -161,6 +174,7 @@ class GlassyPopupController(
 
     private fun dismissImmediately() {
         handler.removeCallbacks(autoDismissRunnable)
+        unregisterVolumeReceiver()
         val view = rootView
         rootView = null
         cardView = null
@@ -174,6 +188,29 @@ class GlassyPopupController(
             } catch (_: Throwable) {
             }
         }
+    }
+
+    private fun registerVolumeReceiver() {
+        if (volumeReceiverRegistered) return
+        try {
+            val filter = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(volumeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                context.registerReceiver(volumeReceiver, filter)
+            }
+            volumeReceiverRegistered = true
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun unregisterVolumeReceiver() {
+        if (!volumeReceiverRegistered) return
+        try {
+            context.unregisterReceiver(volumeReceiver)
+        } catch (_: Throwable) {
+        }
+        volumeReceiverRegistered = false
     }
 
     private fun resetAutoDismiss() {

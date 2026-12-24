@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
@@ -26,8 +27,14 @@ class EdgeStripController(
     private val doubleTapTimeout = 240L
 
     private val stripViews = mutableListOf<View>()
+    private var previewHighlight = false
+    private val endPreviewRunnable = Runnable {
+        previewHighlight = false
+        applyStripTint()
+    }
 
     fun rebuild() {
+        handler.removeCallbacks(endPreviewRunnable)
         remove()
         if (!prefs.edgeEnabled) return
         if (prefs.hideInLandscape && DisplayUtils.isLandscape(context)) return
@@ -39,9 +46,21 @@ class EdgeStripController(
         if (side == EdgeSide.RIGHT || side == EdgeSide.BOTH) {
             attachStrip(isRight = true)
         }
+        if (previewHighlight) {
+            handler.postDelayed(endPreviewRunnable, 750L)
+        }
+    }
+
+    /** Temporarily highlights edge strips while the user adjusts placement sliders. */
+    fun flashPreview() {
+        previewHighlight = true
+        handler.removeCallbacks(endPreviewRunnable)
+        applyStripTint()
+        handler.postDelayed(endPreviewRunnable, 750L)
     }
 
     fun remove() {
+        handler.removeCallbacks(endPreviewRunnable)
         for (view in stripViews) {
             try {
                 wm.removeView(view)
@@ -49,6 +68,14 @@ class EdgeStripController(
             }
         }
         stripViews.clear()
+    }
+
+    private fun applyStripTint() {
+        val alpha = if (previewHighlight) 145 else ((prefs.edgeTintAlpha / 100f) * 255).toInt().coerceIn(0, 255)
+        val color = if (previewHighlight) Color.argb(alpha, 94, 177, 255) else Color.argb(alpha, 255, 255, 255)
+        for (view in stripViews) {
+            (view.background as? GradientDrawable)?.setColor(color)
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -59,7 +86,8 @@ class EdgeStripController(
         val topPx = (screenH * (prefs.edgeTopPercent / 100f)).toInt()
             .coerceIn(0, (screenH - heightPx).coerceAtLeast(0))
 
-        val tintAlpha = ((prefs.edgeTintAlpha / 100f) * 255).toInt().coerceIn(0, 255)
+        val tintAlpha = if (previewHighlight) 145 else ((prefs.edgeTintAlpha / 100f) * 255).toInt().coerceIn(0, 255)
+        val stripColor = if (previewHighlight) Color.argb(tintAlpha, 94, 177, 255) else Color.argb(tintAlpha, 255, 255, 255)
         val strip = View(context).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -69,9 +97,21 @@ class EdgeStripController(
                 } else {
                     floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
                 }
-                setColor(Color.argb(tintAlpha, 96, 165, 250))
+                setColor(stripColor)
             }
             setOnTouchListener(StripTouchListener(isRight))
+        }
+
+        // Prevent Android 10+ gesture Back from stealing edge swipes (clamped to Android's 200dp limit).
+        if (prefs.edgeExcludeBackGesture && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val maxExclusionPx = DisplayUtils.dp(context, 200f)
+            strip.post {
+                val h = strip.height.coerceAtMost(maxExclusionPx)
+                if (strip.width > 0 && h > 0) {
+                    val topOffset = ((strip.height - h) / 2).coerceAtLeast(0)
+                    strip.systemGestureExclusionRects = listOf(Rect(0, topOffset, strip.width, topOffset + h))
+                }
+            }
         }
 
         val lp = WindowManager.LayoutParams(

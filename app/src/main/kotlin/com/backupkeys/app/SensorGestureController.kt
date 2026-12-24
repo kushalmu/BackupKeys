@@ -9,7 +9,6 @@ import android.media.AudioManager
 import android.os.PowerManager
 import android.os.SystemClock
 import kotlin.math.abs
-import kotlin.math.sqrt
 
 class SensorGestureController(
     private val context: Context,
@@ -28,18 +27,8 @@ class SensorGestureController(
     private var currentAccelDelay = -1
     private var proxRegistered = false
 
-    // V2 Shake state: 3D gravity low-pass + Schmitt trigger + axis reversal
-    private var gravityInit = false
-    private var gx = 0f
-    private var gy = 0f
-    private var gz = 0f
-    private var armedForPeak = true
-    private var peakActive = false
-    private var firstPeakMs = 0L
-    private var firstPeakX = 0f
-    private var firstPeakY = 0f
-    private var firstPeakZ = 0f
-    private var lastShakeFireMs = 0L
+    // V2.1 Shake engine (pure Kotlin, unit-tested)
+    private val shakeDetector = ShakeDetector()
 
     // Proximity wave state
     private var proxIsNear = false
@@ -130,10 +119,7 @@ class SensorGestureController(
     }
 
     private fun resetDetectors() {
-        gravityInit = false
-        armedForPeak = true
-        peakActive = false
-        firstPeakMs = 0L
+        shakeDetector.reset()
         proxIsNear = false
         proxNearSinceMs = 0L
         sawFaceUp = false
@@ -160,73 +146,17 @@ class SensorGestureController(
 
         // 1. V2 Shake detector (3D linear accel + Schmitt hysteresis + axis reversal)
         if (prefs.shakeEnabled && prefs.shakeAction != BackupAction.NONE) {
-            if (!gravityInit) {
-                gx = x
-                gy = y
-                gz = z
-                gravityInit = true
-            } else {
-                val alpha = 0.80f
-                gx = alpha * gx + (1f - alpha) * x
-                gy = alpha * gy + (1f - alpha) * y
-                gz = alpha * gz + (1f - alpha) * z
-
-                val lx = x - gx
-                val ly = y - gy
-                val lz = z - gz
-                val linearMag = sqrt(lx * lx + ly * ly + lz * lz)
-
-                val threshold = shakeThreshold(prefs.shakeSensitivity)
-                val rearmThreshold = threshold * 0.55f
-
-                // Re-arm once acceleration settles back down (prevents continuous timer resets).
-                if (linearMag < rearmThreshold) {
-                    armedForPeak = true
-                    peakActive = false
-                }
-
-                // Clear stale first peak after 900ms.
-                if (firstPeakMs > 0L && now - firstPeakMs > 900L) {
-                    firstPeakMs = 0L
-                }
-
-                val cooldownOk = now - lastShakeFireMs > prefs.shakeCooldownMs
-
-                if (prefs.shakeMode == ShakeMode.QUICK) {
-                    val quickThreshold = threshold * 1.15f
-                    if (armedForPeak && linearMag > quickThreshold && cooldownOk) {
-                        armedForPeak = false
-                        firstPeakMs = 0L
-                        lastShakeFireMs = now
-                        ActionExecutor.run(context, prefs.shakeAction, haptic = true)
-                    }
-                } else {
-                    // STRICT: require 2 distinct swings in roughly opposite directions.
-                    if (armedForPeak && !peakActive && linearMag > threshold && cooldownOk) {
-                        peakActive = true
-                        armedForPeak = false
-                        if (firstPeakMs > 0L && now - firstPeakMs in 80L..850L) {
-                            val dot = (lx * firstPeakX) + (ly * firstPeakY) + (lz * firstPeakZ)
-                            // Negative dot product confirms a real back-and-forth shake (not a table bump).
-                            if (dot <= 0f) {
-                                firstPeakMs = 0L
-                                lastShakeFireMs = now
-                                ActionExecutor.run(context, prefs.shakeAction, haptic = true)
-                            } else {
-                                // Same direction impulse: treat this as the fresh starting peak.
-                                firstPeakMs = now
-                                firstPeakX = lx
-                                firstPeakY = ly
-                                firstPeakZ = lz
-                            }
-                        } else {
-                            firstPeakMs = now
-                            firstPeakX = lx
-                            firstPeakY = ly
-                            firstPeakZ = lz
-                        }
-                    }
-                }
+            val fired = shakeDetector.onSample(
+                x = x,
+                y = y,
+                z = z,
+                nowMs = now,
+                sensitivity = prefs.shakeSensitivity,
+                mode = prefs.shakeMode,
+                cooldownMs = prefs.shakeCooldownMs
+            )
+            if (fired) {
+                ActionExecutor.run(context, prefs.shakeAction, haptic = true)
             }
         }
 
@@ -291,11 +221,7 @@ class SensorGestureController(
     }
 
     companion object {
-        /**
-         * Maps sensitivity (1..10) to linear acceleration threshold in m/s^2.
-         * 10 (most sensitive) -> ~5.5 m/s^2; 5 (balanced) -> ~10.0 m/s^2; 1 (firm) -> ~13.6 m/s^2.
-         */
         fun shakeThreshold(sensitivity: Int): Float =
-            14.5f - (sensitivity.coerceIn(1, 10) * 0.9f)
+            ShakeDetector.thresholdFor(sensitivity)
     }
 }

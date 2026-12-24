@@ -9,6 +9,7 @@
     <string name="notif_text">Tap to configure · Event-driven controls</string>
     <string name="notif_stop">Stop</string>
 
+    <string name="tile_toggle">BackupKeys</string>
     <string name="tile_volume">Volume Bar</string>
     <string name="tile_lock">Lock Screen</string>
 

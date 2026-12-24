@@ -82,6 +82,10 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(K_SERVICE_ENABLED, true)
         set(v) = sp.edit().putBoolean(K_SERVICE_ENABLED, v).apply()
 
+    var startOnBoot: Boolean
+        get() = sp.getBoolean(K_START_ON_BOOT, false)
+        set(v) = sp.edit().putBoolean(K_START_ON_BOOT, v).apply()
+
     var hapticsEnabled: Boolean
         get() = sp.getBoolean(K_HAPTICS, true)
         set(v) = sp.edit().putBoolean(K_HAPTICS, v).apply()
@@ -184,6 +188,10 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(K_EDGE_SLIDE_VOL, true)
         set(v) = sp.edit().putBoolean(K_EDGE_SLIDE_VOL, v).apply()
 
+    var edgeExcludeBackGesture: Boolean
+        get() = sp.getBoolean(K_EDGE_EXCLUDE_BACK, true)
+        set(v) = sp.edit().putBoolean(K_EDGE_EXCLUDE_BACK, v).apply()
+
     var edgeSwipeInAction: BackupAction
         get() = BackupAction.fromName(sp.getString(K_EDGE_SWIPE_IN, null), BackupAction.VOLUME_BAR)
         set(v) = sp.edit().putString(K_EDGE_SWIPE_IN, v.name).apply()
@@ -280,6 +288,7 @@ class Prefs(context: Context) {
         private const val PREFS_NAME = "backupkeys_prefs"
 
         const val K_SERVICE_ENABLED = "service_enabled"
+        const val K_START_ON_BOOT = "start_on_boot"
         const val K_HAPTICS = "haptics"
         const val K_BALL_ENABLED = "ball_enabled"
         const val K_BALL_STYLE = "ball_style"
@@ -306,6 +315,7 @@ class Prefs(context: Context) {
         const val K_EDGE_WIDTH = "edge_width"
         const val K_EDGE_TINT = "edge_tint"
         const val K_EDGE_SLIDE_VOL = "edge_slide_vol"
+        const val K_EDGE_EXCLUDE_BACK = "edge_exclude_back"
         const val K_EDGE_SWIPE_IN = "edge_swipe_in"
         const val K_EDGE_DOUBLE_TAP = "edge_double_tap"
         const val K_EDGE_LONG_PRESS = "edge_long_press"

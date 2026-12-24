@@ -1,6 +1,7 @@
 package com.backupkeys.app
 
 import android.app.Activity
+import android.os.Build
 import android.os.Bundle
 
 class ActionActivity : Activity() {
@@ -10,7 +11,12 @@ class ActionActivity : Activity() {
         val action = BackupAction.fromName(raw, BackupAction.VOLUME_BAR)
         ActionExecutor.run(this, action, openSettingsIfUnavailable = true, haptic = true)
         finish()
-        overridePendingTransition(0, 0)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
     }
 
     companion object {
