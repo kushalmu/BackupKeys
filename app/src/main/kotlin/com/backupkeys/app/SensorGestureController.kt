@@ -8,13 +8,15 @@ import android.hardware.SensorManager
 import android.media.AudioManager
 import android.os.PowerManager
 import android.os.SystemClock
-import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
  * Battery-conscious sensor gesture controller.
  *
  * Caches all active configuration fields in primitive properties during [applyConfig]
  * so [onSensorChanged] performs zero SharedPreferences lookups and zero allocations.
+ * Uses SENSOR_DELAY_GAME (~50 Hz) only when Back Tap is enabled & screen is ON,
+ * and unregisters 100% of listeners whenever the screen turns off.
  */
 class SensorGestureController(
     private val context: Context,
@@ -26,11 +28,13 @@ class SensorGestureController(
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     private val accelSensor: Sensor? = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    private val gyroSensor: Sensor? = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     private val proxSensor: Sensor? = sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)
 
     private var screenInteractive = true
     private var accelRegistered = false
     private var currentAccelDelay = -1
+    private var gyroRegistered = false
     private var proxRegistered = false
 
     // Cached config (refreshed only on applyConfig() — zero hot-path overhead)
@@ -49,12 +53,18 @@ class SensorGestureController(
     private var cFlipAction = BackupAction.LOCK_SCREEN
 
     private var cBackTapEnabled = false
-    private var cBackTapThreshold = 8.5f
+    private var cBackTapThreshold = 7.7f
+    private var cBackTapStrictness = BackTapStrictness.BALANCED
+    private var cBackTapRequiredTaps = 2
     private var cBackTapCooldown = 1500L
     private var cBackTapAction = BackupAction.VOLUME_BAR
 
-    // V2.1 Shake engine (pure Kotlin, unit-tested)
+    // Pure-Kotlin unit-tested detectors
     private val shakeDetector = ShakeDetector()
+    private val backTapDetector = BackTapDetector()
+
+    // Latest gyroscope magnitude (rad/s) for rotation veto
+    private var latestGyroMag = 0f
 
     // Proximity wave state
     private var proxIsNear = false
@@ -66,12 +76,6 @@ class SensorGestureController(
     private var sawFaceUp = false
     private var faceDownSinceMs = 0L
     private var lastFlipFireMs = 0L
-
-    // Back double-tap state (experimental high-pass Z jerk)
-    private var prevZ = 0f
-    private var zInitialized = false
-    private var firstTapSpikeMs = 0L
-    private var lastBackTapFireMs = 0L
 
     init {
         screenInteractive = pm.isInteractive
@@ -89,7 +93,6 @@ class SensorGestureController(
     }
 
     fun applyConfig() {
-        // Refresh cached primitives regardless of screen state.
         cShakeEnabled = prefs.shakeEnabled && prefs.shakeAction != BackupAction.NONE
         cShakeSens = prefs.shakeSensitivity
         cShakeMode = prefs.shakeMode
@@ -105,7 +108,9 @@ class SensorGestureController(
         cFlipAction = prefs.flipAction
 
         cBackTapEnabled = prefs.backTapEnabled && prefs.backTapAction != BackupAction.NONE
-        cBackTapThreshold = 13.0f - (prefs.backTapSensitivity * 0.9f)
+        cBackTapThreshold = BackTapDetector.thresholdFor(prefs.backTapSensitivity, prefs.backTapCustomThreshold)
+        cBackTapStrictness = prefs.backTapStrictness
+        cBackTapRequiredTaps = prefs.backTapCount.requiredTaps
         cBackTapCooldown = prefs.backTapCooldownMs
         cBackTapAction = prefs.backTapAction
 
@@ -115,13 +120,16 @@ class SensorGestureController(
         }
 
         val needAccel = cShakeEnabled || cFlipEnabled || cBackTapEnabled
+        val needGyro = cBackTapEnabled && gyroSensor != null
         val needProx = cProxEnabled
 
         if (needAccel && accelSensor != null) {
-            val desiredDelay = if (cShakeEnabled || cBackTapEnabled) {
-                SensorManager.SENSOR_DELAY_UI
-            } else {
-                SensorManager.SENSOR_DELAY_NORMAL
+            // Back Tap needs ~50 Hz (GAME) to catch crisp 10-40ms finger impulses.
+            // Shake needs ~16 Hz (UI). Flip only needs ~5 Hz (NORMAL).
+            val desiredDelay = when {
+                cBackTapEnabled -> SensorManager.SENSOR_DELAY_GAME
+                cShakeEnabled -> SensorManager.SENSOR_DELAY_UI
+                else -> SensorManager.SENSOR_DELAY_NORMAL
             }
             if (!accelRegistered || currentAccelDelay != desiredDelay) {
                 if (accelRegistered) {
@@ -132,20 +140,25 @@ class SensorGestureController(
                 currentAccelDelay = desiredDelay
             }
         } else if (accelRegistered) {
-            if (accelSensor != null) {
-                sm.unregisterListener(this, accelSensor)
-            }
+            if (accelSensor != null) sm.unregisterListener(this, accelSensor)
             accelRegistered = false
             currentAccelDelay = -1
+        }
+
+        if (needGyro && !gyroRegistered) {
+            sm.registerListener(this, gyroSensor, SensorManager.SENSOR_DELAY_GAME)
+            gyroRegistered = true
+        } else if (!needGyro && gyroRegistered) {
+            if (gyroSensor != null) sm.unregisterListener(this, gyroSensor)
+            gyroRegistered = false
+            latestGyroMag = 0f
         }
 
         if (needProx && proxSensor != null && !proxRegistered) {
             sm.registerListener(this, proxSensor, SensorManager.SENSOR_DELAY_NORMAL)
             proxRegistered = true
         } else if (!needProx && proxRegistered) {
-            if (proxSensor != null) {
-                sm.unregisterListener(this, proxSensor)
-            }
+            if (proxSensor != null) sm.unregisterListener(this, proxSensor)
             proxRegistered = false
         }
     }
@@ -156,22 +169,24 @@ class SensorGestureController(
     }
 
     private fun unregisterAll() {
-        if (accelRegistered || proxRegistered) {
+        if (accelRegistered || gyroRegistered || proxRegistered) {
             sm.unregisterListener(this)
             accelRegistered = false
             currentAccelDelay = -1
+            gyroRegistered = false
             proxRegistered = false
+            latestGyroMag = 0f
         }
     }
 
     private fun resetDetectors() {
         shakeDetector.reset()
+        backTapDetector.reset()
         proxIsNear = false
         proxNearSinceMs = 0L
         sawFaceUp = false
         faceDownSinceMs = 0L
-        zInitialized = false
-        firstTapSpikeMs = 0L
+        latestGyroMag = 0f
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -180,6 +195,12 @@ class SensorGestureController(
         if (!screenInteractive) return
         val now = SystemClock.elapsedRealtime()
         when (event.sensor.type) {
+            Sensor.TYPE_GYROSCOPE -> {
+                val wx = event.values[0]
+                val wy = event.values[1]
+                val wz = event.values[2]
+                latestGyroMag = sqrt(wx * wx + wy * wy + wz * wz)
+            }
             Sensor.TYPE_ACCELEROMETER -> handleAccel(event.values, now)
             Sensor.TYPE_PROXIMITY -> handleProximity(event.values[0], event.sensor.maximumRange, now)
         }
@@ -216,21 +237,20 @@ class SensorGestureController(
         }
 
         if (cBackTapEnabled) {
-            if (!zInitialized) {
-                prevZ = z
-                zInitialized = true
-            } else {
-                val dz = abs(z - prevZ)
-                prevZ = z
-                if (dz > cBackTapThreshold && now - lastBackTapFireMs > cBackTapCooldown) {
-                    if (firstTapSpikeMs > 0L && now - firstTapSpikeMs in 130L..480L) {
-                        firstTapSpikeMs = 0L
-                        lastBackTapFireMs = now
-                        ActionExecutor.run(context, cBackTapAction, haptic = true)
-                    } else if (now - firstTapSpikeMs > 480L) {
-                        firstTapSpikeMs = now
-                    }
-                }
+            val result = backTapDetector.onSample(
+                x = x,
+                y = y,
+                z = z,
+                gyroMagRadPerSec = latestGyroMag,
+                hasGyro = gyroRegistered,
+                nowMs = now,
+                threshold = cBackTapThreshold,
+                strictness = cBackTapStrictness,
+                requiredTaps = cBackTapRequiredTaps,
+                cooldownMs = cBackTapCooldown
+            )
+            if (result.fired) {
+                ActionExecutor.run(context, cBackTapAction, haptic = true)
             }
         }
     }

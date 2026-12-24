@@ -478,7 +478,7 @@ class MainActivity : Activity() {
 
             // Minimal version pill
             addView(TextView(this@MainActivity).apply {
-                text = "v2.3"
+                text = "v2.4"
                 setTextColor(inkSecondary)
                 textSize = 11f
                 letterSpacing = 0.06f
@@ -964,6 +964,11 @@ class MainActivity : Activity() {
 
         if (prefs.shakeEnabled) {
             body.addView(buildShakeMeterCard())
+            body.addView(makeButton("Calibrate Shake  →", onAccentColor, accentColor, accentColor) {
+                CalibrationDialog.showShake(this, prefs) { render() }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)).apply {
+                bottomMargin = dp(8f)
+            })
             body.addView(pickerRow("Detection mode", prefs.shakeMode.label) {
                 showChoiceDialog("Shake Mode", ShakeMode.entries.map { it.label }) {
                     prefs.shakeMode = ShakeMode.entries[it]; render()
@@ -1003,14 +1008,38 @@ class MainActivity : Activity() {
         }
 
         body.addView(rowDivider())
-        body.addView(innerLabel("BACK DOUBLE-TAP · EXPERIMENTAL"))
+        body.addView(innerLabel("BACK TAP · V2.4 PRECISION ENGINE"))
         body.addView(switchRow(
-            title = "Enable Back Double-Tap",
-            subtitle = "Z-axis impulse pair · Varies by phone hardware",
+            title = "Enable Back Tap",
+            subtitle = "50 Hz + optional gyro veto + Z-dominance (screen-on only)",
             checked = prefs.backTapEnabled
         ) { prefs.backTapEnabled = it; render() })
         if (prefs.backTapEnabled) {
-            body.addView(sliderRow("Sensitivity", 1, 10, prefs.backTapSensitivity, { "$it / 10" }) {
+            body.addView(makeButton("Calibrate & Test Back Tap  →", onAccentColor, accentColor, accentColor) {
+                CalibrationDialog.showBackTap(this, prefs) { render() }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42f)).apply {
+                topMargin = dp(4f)
+                bottomMargin = dp(8f)
+            })
+            body.addView(pickerRow("Tap count", prefs.backTapCount.label) {
+                showChoiceDialog("Tap Count", BackTapCount.entries.map { it.label }) {
+                    prefs.backTapCount = BackTapCount.entries[it]; render()
+                }
+            })
+            body.addView(pickerRow("Strictness", prefs.backTapStrictness.label) {
+                showChoiceDialog("Strictness", BackTapStrictness.entries.map { it.label }) {
+                    prefs.backTapStrictness = BackTapStrictness.entries[it]; render()
+                }
+            })
+            val customThr = prefs.backTapCustomThreshold
+            val thrLabel = if (customThr > 0.5f) {
+                val t10 = (customThr * 10f).toInt()
+                "Calibrated (${t10 / 10}.${t10 % 10} m/s²)"
+            } else {
+                "${prefs.backTapSensitivity} / 10"
+            }
+            body.addView(sliderRow("Sensitivity ($thrLabel)", 1, 10, prefs.backTapSensitivity, { "$it / 10" }) {
+                prefs.backTapCustomThreshold = 0f
                 prefs.backTapSensitivity = it
             })
             body.addView(cooldownRow("Cooldown", prefs.backTapCooldownMs) { prefs.backTapCooldownMs = it; render() })
@@ -1171,7 +1200,7 @@ class MainActivity : Activity() {
         })
 
         rootContainer.addView(TextView(this).apply {
-            text = "BackupKeys v2.3  ·  by KUSHAL"
+            text = "BackupKeys v2.4  ·  by KUSHAL"
             gravity = Gravity.CENTER
             setTextColor(inkMuted)
             textSize = 11f

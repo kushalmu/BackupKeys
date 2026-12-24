@@ -7,6 +7,13 @@ Ultra-lightweight, zero-bloat Android substitute for physical **Volume Up / Down
 - **Minimum Android:** Android 9 (API 28)
 - **Minimal permissions:** `VIBRATE`, `SYSTEM_ALERT_WINDOW`, `FOREGROUND_SERVICE` (`specialUse`), `POST_NOTIFICATIONS`, optional `RECEIVE_BOOT_COMPLETED`, and an optional minimal Device Admin (`<force-lock />` only) for screen locking
 
+## What's New in v2.4
+
+- **Precision Back-Tap Engine (`BackTapDetector`)** — 50 Hz `SENSOR_DELAY_GAME` (only while Back Tap is ON & screen is ON; 0% when locked/off), **optional Gyroscope veto** (auto-used when hardware present), high-pass baseline, Z-axis dominance, quiet-before gate, peak-and-settle hysteresis, same-polarity rebound rejection, drop ceiling, and tap-amplitude similarity matching.
+- **Double-Tap & Triple-Tap + Strictness** — choose **Double-tap** or **Triple-tap** (virtually zero false triggers) and **Relaxed / Balanced / Strict**.
+- **Interactive OLED Calibration & Verify Sheet** — tap the back 3 times (or shake once) to auto-tune the exact threshold for your phone & case, then immediately verify with live accept/reject diagnostics (`Quiet`, `XY bump`, `Rotation veto`, `Rebound`, `Tap ✓`, `DETECTED ✓`).
+- **Expanded Unit Tests** — 20 pure-JVM unit tests (11 Shake + 9 Back-Tap waveform tests).
+
 ## What's New in v2.3
 
 - **Built for Low-End & Lag-Free Use**

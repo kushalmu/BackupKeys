@@ -75,6 +75,33 @@ enum class ShakeMode(val label: String) {
     }
 }
 
+enum class BackTapCount(val label: String, val requiredTaps: Int) {
+    DOUBLE("Double-tap", 2),
+    TRIPLE("Triple-tap", 3);
+
+    companion object {
+        fun fromName(value: String?): BackTapCount =
+            entries.firstOrNull { it.name == value } ?: DOUBLE
+    }
+}
+
+enum class BackTapStrictness(
+    val label: String,
+    val zDominanceRatio: Float,
+    val maxGyroRadPerSec: Float,
+    val quietWindowMs: Long,
+    val quietLimitRatio: Float
+) {
+    RELAXED("Relaxed", 1.05f, 3.2f, 60L, 0.72f),
+    BALANCED("Balanced", 1.25f, 2.1f, 100L, 0.55f),
+    STRICT("Strict", 1.45f, 1.4f, 140L, 0.45f);
+
+    companion object {
+        fun fromName(value: String?): BackTapStrictness =
+            entries.firstOrNull { it.name == value } ?: BALANCED
+    }
+}
+
 enum class AccentTheme(val label: String, val accentColor: Int, val onAccentColor: Int) {
     MONO("Mono", Color.WHITE, Color.BLACK),
     ICE("Ice", Color.parseColor("#5EB1FF"), Color.parseColor("#041221")),
@@ -292,14 +319,27 @@ class Prefs(context: Context) {
         get() = BackupAction.fromName(sp.getString(K_FLIP_ACTION, null), BackupAction.LOCK_SCREEN)
         set(v) = sp.edit().putString(K_FLIP_ACTION, v.name).apply()
 
-    // Sensor: Back double-tap (experimental)
+    // Sensor: Back double/triple-tap
     var backTapEnabled: Boolean
         get() = sp.getBoolean(K_BACK_TAP_ENABLED, false)
         set(v) = sp.edit().putBoolean(K_BACK_TAP_ENABLED, v).apply()
 
+    var backTapCount: BackTapCount
+        get() = BackTapCount.fromName(sp.getString(K_BACK_TAP_COUNT, BackTapCount.DOUBLE.name))
+        set(v) = sp.edit().putString(K_BACK_TAP_COUNT, v.name).apply()
+
+    var backTapStrictness: BackTapStrictness
+        get() = BackTapStrictness.fromName(sp.getString(K_BACK_TAP_STRICTNESS, BackTapStrictness.BALANCED.name))
+        set(v) = sp.edit().putString(K_BACK_TAP_STRICTNESS, v.name).apply()
+
     var backTapSensitivity: Int
         get() = sp.getInt(K_BACK_TAP_SENS, 5).coerceIn(1, 10)
         set(v) = sp.edit().putInt(K_BACK_TAP_SENS, v.coerceIn(1, 10)).apply()
+
+    /** Optional exact threshold (m/s^2) produced by the interactive Back Tap calibrator; 0 = use slider. */
+    var backTapCustomThreshold: Float
+        get() = sp.getFloat(K_BACK_TAP_CUSTOM_THR, 0f)
+        set(v) = sp.edit().putFloat(K_BACK_TAP_CUSTOM_THR, v.coerceIn(0f, 24f)).apply()
 
     var backTapCooldownMs: Long
         get() = sp.getLong(K_BACK_TAP_COOLDOWN, 1500L)
@@ -486,7 +526,10 @@ class Prefs(context: Context) {
         const val K_FLIP_ACTION = "flip_action"
 
         const val K_BACK_TAP_ENABLED = "back_tap_enabled"
+        const val K_BACK_TAP_COUNT = "back_tap_count"
+        const val K_BACK_TAP_STRICTNESS = "back_tap_strictness"
         const val K_BACK_TAP_SENS = "back_tap_sens"
+        const val K_BACK_TAP_CUSTOM_THR = "back_tap_custom_thr"
         const val K_BACK_TAP_COOLDOWN = "back_tap_cooldown"
         const val K_BACK_TAP_ACTION = "back_tap_action"
     }
