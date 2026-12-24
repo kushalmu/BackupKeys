@@ -34,6 +34,7 @@ object CalibrationDialog {
         val gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
         val hasGyro = gyro != null
         val reduce = UiTheme.shouldReduceEffects(activity, prefs)
+        val p = UiTheme.palette(prefs, reduce)
         val theme = prefs.accentTheme
 
         val dialog = Dialog(activity)
@@ -203,6 +204,12 @@ object CalibrationDialog {
         }
 
         val card = UiTheme.makeCard(activity, Color.parseColor("#2A2E38")).apply {
+            background = UiTheme.pillDrawable(
+                activity,
+                if (p.style == UiStyle.GLOSSY_DREAMY) Color.rgb(18, 16, 30) else Color.parseColor("#111113"),
+                p.popupBorder,
+                p.sheetRadiusDp
+            )
             eyebrow.apply {
                 text = "STEP 1 OF 2  ·  ${if (hasGyro) "GYRO VETO ON" else "ACCEL ONLY"}"
                 setTextColor(UiTheme.INK_MUTED)
@@ -338,6 +345,7 @@ object CalibrationDialog {
         val sm = activity.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         val reduce = UiTheme.shouldReduceEffects(activity, prefs)
+        val p = UiTheme.palette(prefs, reduce)
         val theme = prefs.accentTheme
 
         val dialog = Dialog(activity)
@@ -425,6 +433,12 @@ object CalibrationDialog {
         }
 
         val card = UiTheme.makeCard(activity, Color.parseColor("#2A2E38")).apply {
+            background = UiTheme.pillDrawable(
+                activity,
+                if (p.style == UiStyle.GLOSSY_DREAMY) Color.rgb(18, 16, 30) else Color.parseColor("#111113"),
+                p.popupBorder,
+                p.sheetRadiusDp
+            )
             title.apply {
                 text = "Shake your phone once"
                 setTextColor(UiTheme.INK_PRIMARY)

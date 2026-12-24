@@ -7,6 +7,16 @@ Ultra-lightweight, zero-bloat Android substitute for physical **Volume Up / Down
 - **Minimum Android:** Android 9 (API 28)
 - **Minimal permissions:** `VIBRATE`, `SYSTEM_ALERT_WINDOW`, `FOREGROUND_SERVICE` (`specialUse`), `POST_NOTIFICATIONS`, optional `RECEIVE_BOOT_COMPLETED`, and an optional minimal Device Admin (`<force-lock />` only) for screen locking
 
+## What's New in v5 — UI updates
+
+- **Two Curated Themes** (switch live in **Settings → Appearance → Theme**):
+  - **Quiet Luxury** — CRED × Apple Settings inspired pure `#000000` OLED canvas, borderless `#111113` grouped sheets, inset hairlines, monochrome white active states.
+  - **Glossy Dreamy** — deep twilight aurora backdrop (zero-cost static radial gradient), frosted translucent sheets with crisp specular rims, pearl-lilac gradients.
+- **Calm 3-Tab Shell + Drill-Down Editors** — replaced the single long scroll wall with **Home**, **Gestures**, and **Settings**, plus focused per-gesture editors (`← Back`).
+- **Live Phone-Outline Preview** — Home renders your actual enabled **Ball** and **Edge Strips** live inside a minimal monochrome phone frame.
+- **Custom Minimalist Controls (zero dependencies)** — custom slim pill `ToggleSwitchView`, `HairlineSliderView` (commit-on-release for zero overlay thrash), `BottomSheetPicker` (replacing stock `AlertDialog` boxes), and uniform 1.75dp stroke vector icons.
+- **Cleaner Glassy Popup & Dialogs** — automatically restyle for Quiet Luxury and Glossy Dreamy.
+
 ## What's New in v2.4.0
 
 - **Interactive Gesture Practice Tour** — 4-step OLED try-it walkthrough (`GestureTourDialog.kt`) covering **Assistive Ball** (Tap / Double-tap / Hold), **Edge Swipe Strip** (Swipe inward / Slide volume), **Proximity Wave** (live distance & earpiece finder), and **Flip Face-Down** (live Z-axis orientation).

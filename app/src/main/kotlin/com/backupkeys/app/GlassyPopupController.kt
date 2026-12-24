@@ -276,34 +276,38 @@ class GlassyPopupController(
     }
 
     private fun refreshStreamChips() {
-        val theme = prefs.accentTheme
+        val reduce = UiTheme.shouldReduceEffects(context, prefs)
+        val p = UiTheme.palette(prefs, reduce)
         for ((streamId, chip) in streamChips) {
             val active = streamId == selectedStream
-            chip.setTextColor(if (active) theme.onAccentColor else Color.parseColor("#9CA3AF"))
+            chip.setTextColor(if (active) p.ctaInk else p.muted)
             chip.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = DisplayUtils.dpF(context, 10f)
-                setColor(if (active) theme.accentColor else Color.parseColor("#16181E"))
-                setStroke(
-                    DisplayUtils.dp(context, 1f),
-                    if (active) theme.accentColor else Color.parseColor("#262A34")
-                )
+                setColor(if (active) p.ctaFillStart else p.surface2)
+                if (!active && p.border != Color.TRANSPARENT) {
+                    setStroke(DisplayUtils.dp(context, 1f), p.divider)
+                }
             }
         }
     }
 
     private fun buildCard(blurEnabled: Boolean): LinearLayout {
-        val theme = prefs.accentTheme
+        val reduce = UiTheme.shouldReduceEffects(context, prefs)
+        val p = UiTheme.palette(prefs, reduce)
         val cardBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = DisplayUtils.dpF(context, 28f)
+            cornerRadius = DisplayUtils.dpF(context, p.sheetRadiusDp)
             colors = if (blurEnabled) {
-                intArrayOf(Color.argb(190, 12, 13, 16), Color.argb(172, 0, 0, 0))
+                intArrayOf(
+                    Color.argb(190, Color.red(p.popupBgStart), Color.green(p.popupBgStart), Color.blue(p.popupBgStart)),
+                    Color.argb(180, Color.red(p.popupBgEnd), Color.green(p.popupBgEnd), Color.blue(p.popupBgEnd))
+                )
             } else {
-                intArrayOf(Color.argb(244, 12, 13, 16), Color.argb(242, 0, 0, 0))
+                intArrayOf(p.popupBgStart, p.popupBgEnd)
             }
             orientation = GradientDrawable.Orientation.TOP_BOTTOM
-            setStroke(DisplayUtils.dp(context, 1f), Color.argb(48, 255, 255, 255))
+            setStroke(DisplayUtils.dp(context, 1f), p.popupBorder)
         }
 
         return LinearLayout(context).apply {
@@ -329,7 +333,7 @@ class GlassyPopupController(
                 val dot = View(context).apply {
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
-                        setColor(theme.accentColor)
+                        setColor(p.accentDot)
                     }
                 }
                 addView(dot, LinearLayout.LayoutParams(
@@ -339,21 +343,14 @@ class GlassyPopupController(
 
                 val streamPill = TextView(context).apply {
                     text = "Media ▾"
-                    setTextColor(Color.parseColor("#CBD5E1"))
-                    textSize = 10.5f
-                    letterSpacing = 0.06f
+                    setTextColor(p.muted)
+                    textSize = 11f
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.RECTANGLE
-                        cornerRadius = DisplayUtils.dpF(context, 99f)
-                        setColor(Color.parseColor("#16181E"))
-                        setStroke(DisplayUtils.dp(context, 1f), Color.parseColor("#262A34"))
-                    }
                     setPadding(
-                        DisplayUtils.dp(context, 9f),
-                        DisplayUtils.dp(context, 3f),
-                        DisplayUtils.dp(context, 9f),
-                        DisplayUtils.dp(context, 3f)
+                        DisplayUtils.dp(context, 8f),
+                        DisplayUtils.dp(context, 2f),
+                        DisplayUtils.dp(context, 8f),
+                        DisplayUtils.dp(context, 2f)
                     )
                     setOnClickListener {
                         resetAutoDismiss()
@@ -366,13 +363,13 @@ class GlassyPopupController(
                 addView(streamPill, LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { marginStart = DisplayUtils.dp(context, 8f) })
+                ).apply { marginStart = DisplayUtils.dp(context, 4f) })
 
                 addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
 
                 val pctTv = TextView(context).apply {
                     text = "0%"
-                    setTextColor(Color.WHITE)
+                    setTextColor(p.ink)
                     textSize = 12f
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                     fontFeatureSettings = "tnum"
@@ -383,7 +380,7 @@ class GlassyPopupController(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = DisplayUtils.dp(context, 8f)
+                bottomMargin = DisplayUtils.dp(context, 9f)
             })
 
             // Expandable Multi-Stream Selector Row (Media / Ring / Alarm / Call)
@@ -422,14 +419,14 @@ class GlassyPopupController(
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = DisplayUtils.dpF(context, 99f)
-                    setColor(Color.parseColor("#1D2026"))
+                    setColor(p.surface2)
                 }
             }
             val fill = View(context).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = DisplayUtils.dpF(context, 99f)
-                    setColor(theme.accentColor)
+                    setColor(p.ctaFillStart)
                 }
             }
             volumeTrack = track
@@ -447,14 +444,13 @@ class GlassyPopupController(
                 bottomMargin = DisplayUtils.dp(context, 14f)
             })
 
-            // Primary Accent CTA: Volume Bar
+            // Primary Accent CTA: Volume
             addView(buildWideButton(
                 iconRes = R.drawable.ic_volume,
-                label = "Volume Bar",
-                tint = theme.onAccentColor,
-                labelColor = theme.onAccentColor,
-                fill = theme.accentColor,
-                stroke = theme.accentColor
+                label = "Volume",
+                tint = p.ctaInk,
+                labelColor = p.ctaInk,
+                bg = UiTheme.ctaDrawable(context, p)
             ) {
                 dismissImmediately()
                 ActionExecutor.run(context, BackupAction.VOLUME_BAR, haptic = true)
@@ -468,19 +464,19 @@ class GlassyPopupController(
             // Volume -, Mute, Volume + (bound to selected stream)
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
-                addView(buildIconButton(R.drawable.ic_minus, "Volume down") {
+                addView(buildIconButton(R.drawable.ic_minus, "Volume down", p) {
                     resetAutoDismiss()
                     adjustSelectedStream(AudioManager.ADJUST_LOWER)
                 }, LinearLayout.LayoutParams(0, DisplayUtils.dp(context, 46f), 1f).apply {
                     marginEnd = DisplayUtils.dp(context, 7f)
                 })
-                addView(buildIconButton(R.drawable.ic_mute, "Toggle mute") {
+                addView(buildIconButton(R.drawable.ic_mute, "Toggle mute", p) {
                     resetAutoDismiss()
                     adjustSelectedStream(AudioManager.ADJUST_TOGGLE_MUTE)
                 }, LinearLayout.LayoutParams(0, DisplayUtils.dp(context, 46f), 1f).apply {
                     marginEnd = DisplayUtils.dp(context, 7f)
                 })
-                addView(buildIconButton(R.drawable.ic_plus, "Volume up") {
+                addView(buildIconButton(R.drawable.ic_plus, "Volume up", p) {
                     resetAutoDismiss()
                     adjustSelectedStream(AudioManager.ADJUST_RAISE)
                 }, LinearLayout.LayoutParams(0, DisplayUtils.dp(context, 46f), 1f))
@@ -491,14 +487,13 @@ class GlassyPopupController(
                 bottomMargin = DisplayUtils.dp(context, 9f)
             })
 
-            // Lock Screen button
+            // Lock button
             addView(buildWideButton(
                 iconRes = R.drawable.ic_lock,
-                label = "Lock Screen",
-                tint = Color.parseColor("#E5E7EB"),
-                labelColor = Color.WHITE,
-                fill = Color.parseColor("#16181E"),
-                stroke = Color.parseColor("#2A2E38")
+                label = "Lock",
+                tint = p.ink,
+                labelColor = p.ink,
+                bg = UiTheme.pillDrawable(context, p.surface2, p.divider, p.btnRadiusDp)
             ) {
                 ActionExecutor.run(
                     context,
@@ -518,18 +513,12 @@ class GlassyPopupController(
         label: String,
         tint: Int,
         labelColor: Int,
-        fill: Int,
-        stroke: Int,
+        bg: GradientDrawable,
         onClick: () -> Unit
     ): LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER
-        background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = DisplayUtils.dpF(context, 16f)
-            setColor(fill)
-            setStroke(DisplayUtils.dp(context, 1f), stroke)
-        }
+        background = bg
         if (!UiTheme.shouldReduceEffects(context, prefs)) {
             attachPressFeedback(this)
         }
@@ -554,22 +543,18 @@ class GlassyPopupController(
     private fun buildIconButton(
         iconRes: Int,
         desc: String,
+        p: ThemePalette,
         onClick: () -> Unit
     ): FrameLayout = FrameLayout(context).apply {
         contentDescription = desc
-        background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = DisplayUtils.dpF(context, 14f)
-            setColor(Color.parseColor("#16181E"))
-            setStroke(DisplayUtils.dp(context, 1f), Color.parseColor("#262A34"))
-        }
+        background = UiTheme.pillDrawable(context, p.surface2, p.divider, p.btnRadiusDp)
         if (!UiTheme.shouldReduceEffects(context, prefs)) {
             attachPressFeedback(this)
         }
         setOnClickListener { onClick() }
         addView(ImageView(context).apply {
             setImageResource(iconRes)
-            setColorFilter(Color.WHITE)
+            setColorFilter(p.ink)
         }, FrameLayout.LayoutParams(
             DisplayUtils.dp(context, 20f),
             DisplayUtils.dp(context, 20f),

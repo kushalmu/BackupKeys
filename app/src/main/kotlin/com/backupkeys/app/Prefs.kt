@@ -114,6 +114,16 @@ enum class AccentTheme(val label: String, val accentColor: Int, val onAccentColo
     }
 }
 
+enum class UiStyle(val label: String, val subtitle: String) {
+    QUIET_LUXURY("Quiet Luxury", "Pure OLED black, calm monochrome sheets"),
+    GLOSSY_DREAMY("Glossy Dreamy", "Twilight aurora, frosted glass, pearl accents");
+
+    companion object {
+        fun fromName(value: String?): UiStyle =
+            entries.firstOrNull { it.name == value } ?: QUIET_LUXURY
+    }
+}
+
 enum class StarterPreset(val title: String, val summary: String) {
     MINIMAL("Minimal", "Right edge swipe only · invisible tint · slide volume"),
     ONE_HANDED("One-Handed", "Floating ball + Glassy Popup · double-tap locks"),
@@ -132,6 +142,10 @@ class Prefs(context: Context) {
     var accentTheme: AccentTheme
         get() = AccentTheme.fromName(sp.getString(K_ACCENT_THEME, AccentTheme.MONO.name))
         set(v) = sp.edit().putString(K_ACCENT_THEME, v.name).apply()
+
+    var uiStyle: UiStyle
+        get() = UiStyle.fromName(sp.getString(K_UI_STYLE, UiStyle.QUIET_LUXURY.name))
+        set(v) = sp.edit().putString(K_UI_STYLE, v.name).apply()
 
     var serviceEnabled: Boolean
         get() = sp.getBoolean(K_SERVICE_ENABLED, true)
@@ -474,6 +488,7 @@ class Prefs(context: Context) {
 
         const val K_ONBOARDING_DONE = "onboarding_done"
         const val K_ACCENT_THEME = "accent_theme"
+        const val K_UI_STYLE = "ui_style"
         const val K_SERVICE_ENABLED = "service_enabled"
         const val K_LOW_END_MODE = "low_end_mode"
         const val K_START_ON_BOOT = "start_on_boot"

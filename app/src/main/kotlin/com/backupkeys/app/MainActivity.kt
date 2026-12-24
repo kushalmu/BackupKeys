@@ -1,15 +1,12 @@
 package com.backupkeys.app
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -23,7 +20,6 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -31,80 +27,68 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.SeekBar
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import kotlin.math.sqrt
 
+/**
+ * BackupKeys v5 UI — calm, handcrafted 3-tab shell (Home / Gestures / Settings)
+ * with focused drill-down gesture editors, custom slim toggles, hairline sliders,
+ * bottom-sheet pickers, and two selectable themes:
+ * - Quiet Luxury (CRED x Apple Settings, pure OLED #000000)
+ * - Glossy Dreamy (static twilight aurora, frosted glass, pearl accents)
+ */
 class MainActivity : Activity() {
 
+    private enum class Tab { HOME, GESTURES, SETTINGS }
+    private enum class Editor { BALL, EDGE, SHAKE, BACK_TAP, PROX, FLIP, POPUP }
+
     private lateinit var prefs: Prefs
+    private lateinit var rootShell: LinearLayout
     private lateinit var scrollView: ScrollView
-    private lateinit var rootContainer: LinearLayout
-    private var expandedSections = mutableSetOf("ball", "sensors")
+    private lateinit var contentColumn: LinearLayout
+    private lateinit var navBar: LinearLayout
+
+    private var currentTab = Tab.HOME
+    private var openEditor: Editor? = null
+    private var onboardingStep = 0
     private var previewBallIdle = false
     private var ballPreviewVisual: View? = null
-    private var onboardingStep = 0
+
     private var reduceEffects = false
+    private lateinit var p: ThemePalette
 
-    private val accentColor: Int get() = prefs.accentTheme.accentColor
-    private val onAccentColor: Int get() = prefs.accentTheme.onAccentColor
-
-    // Shared OLED CRED / Airbnb palette from UiTheme
-    private val bgOled = UiTheme.BG_OLED
-    private val cardFill = UiTheme.CARD_FILL
-    private val cardBorder = UiTheme.CARD_BORDER
-    private val surfaceElevated = UiTheme.SURFACE_ELEVATED
-    private val hairline = UiTheme.HAIRLINE
-    private val inkPrimary = UiTheme.INK_PRIMARY
-    private val inkSecondary = UiTheme.INK_SECONDARY
-    private val inkMuted = UiTheme.INK_MUTED
-    private val mint = UiTheme.MINT
-    private val amber = UiTheme.AMBER
-    private val coral = UiTheme.CORAL
-    private val ice = UiTheme.ICE
-
-    // Live Shake Calibration Meter (only active while resumed AND Sensors card is expanded)
+    // Live Shake meter (runs only while Shake editor is open & resumed)
     private var sensorManager: SensorManager? = null
     private var accelSensor: Sensor? = null
     private var meterRegistered = false
-    private var meterGravityInit = false
-    private var mgx = 0f
-    private var mgy = 0f
-    private var mgz = 0f
+    private var meterInit = false
+    private var mgx = 0f; private var mgy = 0f; private var mgz = 0f
     private var meterTrack: FrameLayout? = null
     private var meterFill: View? = null
     private var meterMarker: View? = null
     private var meterReadout: TextView? = null
-    private var meterPeakG = 0f
+    private var meterPeak = 0f
     private var meterPeakResetAt = 0L
 
     private val meterListener = object : SensorEventListener {
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         override fun onSensorChanged(event: SensorEvent) {
-            val x = event.values[0]
-            val y = event.values[1]
-            val z = event.values[2]
-            if (!meterGravityInit) {
-                mgx = x; mgy = y; mgz = z
-                meterGravityInit = true
-                return
+            val x = event.values[0]; val y = event.values[1]; val z = event.values[2]
+            if (!meterInit) {
+                mgx = x; mgy = y; mgz = z; meterInit = true; return
             }
-            val a = 0.80f
-            mgx = a * mgx + (1f - a) * x
-            mgy = a * mgy + (1f - a) * y
-            mgz = a * mgz + (1f - a) * z
-            val lx = x - mgx
-            val ly = y - mgy
-            val lz = z - mgz
+            mgx = 0.80f * mgx + 0.20f * x
+            mgy = 0.80f * mgy + 0.20f * y
+            mgz = 0.80f * mgz + 0.20f * z
+            val lx = x - mgx; val ly = y - mgy; val lz = z - mgz
             val mag = sqrt(lx * lx + ly * ly + lz * lz)
             val now = System.currentTimeMillis()
-            if (mag >= meterPeakG || now > meterPeakResetAt) {
-                meterPeakG = mag
+            if (mag >= meterPeak || now > meterPeakResetAt) {
+                meterPeak = mag
                 meterPeakResetAt = now + 900L
             }
-            updateShakeMeterUi(mag)
+            updateShakeMeter(mag)
         }
     }
 
@@ -114,35 +98,44 @@ class MainActivity : Activity() {
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         accelSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(bgOled)
+        rootShell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        scrollView = ScrollView(this).apply {
             isFillViewport = true
             overScrollMode = View.OVER_SCROLL_NEVER
         }
-        scrollView = scroll
 
-        rootContainer = LinearLayout(this).apply {
+        contentColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18f), dp(16f), dp(18f), dp(36f))
+            setPadding(dp(20f), dp(14f), dp(20f), dp(28f))
+        }
+        scrollView.addView(contentColumn)
+
+        navBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12f), dp(8f), dp(12f), dp(12f))
         }
 
-        scroll.addView(rootContainer)
-        setContentView(scroll)
+        rootShell.addView(scrollView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        rootShell.addView(navBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        setContentView(rootShell)
 
-        scroll.setOnApplyWindowInsetsListener { _, insets ->
+        rootShell.setOnApplyWindowInsetsListener { _, insets ->
             val top = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 insets.getInsets(WindowInsets.Type.systemBars()).top
             } else {
-                @Suppress("DEPRECATION")
-                insets.systemWindowInsetTop
+                @Suppress("DEPRECATION") insets.systemWindowInsetTop
             }
             val bottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 insets.getInsets(WindowInsets.Type.systemBars()).bottom
             } else {
-                @Suppress("DEPRECATION")
-                insets.systemWindowInsetBottom
+                @Suppress("DEPRECATION") insets.systemWindowInsetBottom
             }
-            rootContainer.setPadding(dp(18f), top + dp(16f), dp(18f), bottom + dp(34f))
+            contentColumn.setPadding(dp(20f), top + dp(14f), dp(20f), dp(26f))
+            navBar.setPadding(dp(12f), dp(8f), dp(12f), bottom + dp(10f))
             insets
         }
 
@@ -167,6 +160,37 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
+    @Deprecated("Legacy back handler for zero-dependency Activity")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (openEditor != null) {
+            openEditor = null
+            render()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data?.data == null) return
+        val uri = data.data ?: return
+        when (requestCode) {
+            REQ_EXPORT -> try {
+                contentResolver.openOutputStream(uri)?.use { it.write(prefs.exportJson().toByteArray(Charsets.UTF_8)) }
+                toast("Settings exported")
+            } catch (_: Throwable) { toast("Export failed") }
+            REQ_IMPORT -> try {
+                val raw = contentResolver.openInputStream(uri)?.use { it.bufferedReader(Charsets.UTF_8).readText() } ?: ""
+                if (prefs.importJson(raw)) {
+                    BackupKeysService.instance?.applyConfig()
+                    toast("Settings imported")
+                    render()
+                } else toast("Invalid backup file")
+            } catch (_: Throwable) { toast("Import failed") }
+        }
+    }
+
     private fun ensureServiceState() {
         if (prefs.serviceEnabled && Settings.canDrawOverlays(this) && !BackupKeysService.isRunning) {
             BackupKeysService.start(this)
@@ -174,16 +198,15 @@ class MainActivity : Activity() {
     }
 
     private fun syncShakeMeter() {
-        val shouldRun = "sensors" in expandedSections && prefs.shakeEnabled && !isFinishing
-        if (shouldRun) startShakeMeter() else stopShakeMeter()
-    }
-
-    private fun startShakeMeter() {
-        if (meterRegistered || accelSensor == null) return
-        meterGravityInit = false
-        meterPeakG = 0f
-        sensorManager?.registerListener(meterListener, accelSensor, SensorManager.SENSOR_DELAY_UI)
-        meterRegistered = true
+        val needed = prefs.onboardingDone && openEditor == Editor.SHAKE && prefs.shakeEnabled && !isFinishing
+        if (needed && !meterRegistered && accelSensor != null) {
+            meterInit = false
+            meterPeak = 0f
+            sensorManager?.registerListener(meterListener, accelSensor, SensorManager.SENSOR_DELAY_UI)
+            meterRegistered = true
+        } else if (!needed) {
+            stopShakeMeter()
+        }
     }
 
     private fun stopShakeMeter() {
@@ -192,1179 +215,1063 @@ class MainActivity : Activity() {
         meterRegistered = false
     }
 
-    private fun updateShakeMeterUi(liveMag: Float) {
+    private fun updateShakeMeter(mag: Float) {
         val track = meterTrack ?: return
         val fill = meterFill ?: return
         val marker = meterMarker ?: return
         val readout = meterReadout ?: return
-
-        val maxScale = 20f
-        val threshold = SensorGestureController.shakeThreshold(prefs.shakeSensitivity)
-        val crossed = liveMag >= threshold
-
-        // Zero-layout GPU transforms (no requestLayout() per sensor sample = lag-free on low-end phones).
+        val thr = SensorGestureController.shakeThreshold(prefs.shakeSensitivity)
+        val crossed = mag >= thr
         val w = track.width
         if (w > 0) {
             fill.pivotX = 0f
-            fill.scaleX = (liveMag / maxScale).coerceIn(0f, 1f)
-            (fill.background as? GradientDrawable)?.setColor(if (crossed) mint else inkPrimary)
-            val markerX = ((threshold.coerceIn(0f, maxScale) / maxScale) * w)
-                .coerceIn(0f, (w - dp(2f)).coerceAtLeast(0).toFloat())
-            marker.translationX = markerX
+            fill.scaleX = (mag / 20f).coerceIn(0f, 1f)
+            (fill.background as? GradientDrawable)?.setColor(if (crossed) UiTheme.MINT else p.ctaFillStart)
+            marker.translationX = ((thr / 20f) * w).coerceIn(0f, (w - dp(2f)).coerceAtLeast(0).toFloat())
         }
-
-        val live10 = (liveMag * 10f).toInt()
-        val thr10 = (threshold * 10f).toInt()
-        val peak10 = (meterPeakG * 10f).toInt()
-        readout.text = "${live10 / 10}.${live10 % 10}  /  threshold ${thr10 / 10}.${thr10 % 10} m/s²  (peak ${peak10 / 10}.${peak10 % 10})"
-        readout.setTextColor(if (crossed) mint else inkSecondary)
+        val m10 = (mag * 10f).toInt(); val t10 = (thr * 10f).toInt(); val p10 = (meterPeak * 10f).toInt()
+        readout.text = "${m10 / 10}.${m10 % 10}  /  ${t10 / 10}.${t10 % 10} m/s²  ·  peak ${p10 / 10}.${p10 % 10}"
+        readout.setTextColor(if (crossed) UiTheme.MINT else p.muted)
     }
 
-    private fun render() {
-        val prevScrollY = if (::scrollView.isInitialized) scrollView.scrollY else 0
+    private fun render(preserveScroll: Boolean = true) {
+        val prevY = if (preserveScroll) scrollView.scrollY else 0
         reduceEffects = UiTheme.shouldReduceEffects(this, prefs)
-        meterTrack = null
-        meterFill = null
-        meterMarker = null
-        meterReadout = null
+        p = UiTheme.palette(prefs, reduceEffects)
+        rootShell.background = UiTheme.screenBackdrop(p)
+        meterTrack = null; meterFill = null; meterMarker = null; meterReadout = null
         ballPreviewVisual = null
 
-        rootContainer.removeAllViews()
+        contentColumn.removeAllViews()
+
         if (!prefs.onboardingDone) {
+            navBar.visibility = View.GONE
             stopShakeMeter()
             renderOnboarding()
             return
         }
-        addHeader()
-        addHeroCard()
-        addQuickActionsStrip()
-        addAppearanceAndPresetsCard()
-        addReliabilityCard()
-        addBallSection()
-        addEdgeSection()
-        addPopupSection()
-        addSensorsSection()
-        addTilesAndWidgetsSection()
-        addFooter()
 
-        if (prevScrollY > 0 && ::scrollView.isInitialized) {
-            scrollView.post { scrollView.scrollTo(0, prevScrollY) }
+        val ed = openEditor
+        if (ed != null) {
+            navBar.visibility = View.GONE
+            renderEditor(ed)
+        } else {
+            navBar.visibility = View.VISIBLE
+            when (currentTab) {
+                Tab.HOME -> renderHome()
+                Tab.GESTURES -> renderGestures()
+                Tab.SETTINGS -> renderSettings()
+            }
+            renderBottomNav()
+        }
+
+        if (prevY > 0 && preserveScroll) {
+            scrollView.post { scrollView.scrollTo(0, prevY) }
+        } else {
+            scrollView.post { scrollView.scrollTo(0, 0) }
         }
         syncShakeMeter()
     }
 
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (resultCode != RESULT_OK || data?.data == null) return
-        val uri = data.data ?: return
-        when (requestCode) {
-            REQ_EXPORT -> {
-                try {
-                    contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(prefs.exportJson().toByteArray(Charsets.UTF_8))
-                    }
-                    Toast.makeText(this, "Settings exported", Toast.LENGTH_SHORT).show()
-                } catch (_: Throwable) {
-                    Toast.makeText(this, "Export failed", Toast.LENGTH_SHORT).show()
-                }
-            }
-            REQ_IMPORT -> {
-                try {
-                    val raw = contentResolver.openInputStream(uri)?.use { inp ->
-                        inp.bufferedReader(Charsets.UTF_8).readText()
-                    } ?: ""
-                    if (prefs.importJson(raw)) {
-                        BackupKeysService.instance?.applyConfig()
-                        Toast.makeText(this, "Settings imported", Toast.LENGTH_SHORT).show()
-                        render()
-                    } else {
-                        Toast.makeText(this, "Invalid BackupKeys file", Toast.LENGTH_SHORT).show()
-                    }
-                } catch (_: Throwable) {
-                    Toast.makeText(this, "Import failed", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
-
+    // -------------------------------------------------------------------------
+    // ONBOARDING (2 calm steps)
+    // -------------------------------------------------------------------------
     private fun renderOnboarding() {
         val canDraw = Settings.canDrawOverlays(this)
         val lockReady = LockAdminReceiver.isActive(this)
 
-        rootContainer.addView(TextView(this).apply {
-            text = "BACKUPKEYS  ·  STEP ${onboardingStep + 1} OF 2"
-            setTextColor(inkMuted)
-            textSize = 10.5f
-            letterSpacing = 0.20f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setPadding(dp(2f), dp(28f), dp(2f), dp(12f))
+        contentColumn.addView(eyebrowText("Step ${onboardingStep + 1} of 2").apply {
+            setPadding(dp(2f), dp(28f), dp(2f), dp(10f))
         })
 
         if (onboardingStep == 0) {
-            rootContainer.addView(TextView(this).apply {
-                text = "Replace broken\nbuttons cleanly."
-                setTextColor(inkPrimary)
-                textSize = 30f
-                letterSpacing = -0.025f
-                setLineSpacing(dp(2f).toFloat(), 1f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                setPadding(dp(2f), 0, dp(2f), dp(10f))
-            })
-            rootContainer.addView(TextView(this).apply {
-                text = "Zero AccessibilityService. Zero internet. Pure OLED black."
-                setTextColor(inkSecondary)
-                textSize = 13.5f
-                setPadding(dp(2f), 0, dp(2f), dp(24f))
+            contentColumn.addView(heroTitle("Replace broken\nbuttons cleanly."))
+            contentColumn.addView(subCopy("Private, offline, and lightweight.").apply {
+                setPadding(dp(2f), dp(6f), dp(2f), dp(28f))
             })
 
-            val permCard = makeCard().apply {
-                addView(LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    addView(LinearLayout(this@MainActivity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        addView(TextView(this@MainActivity).apply {
-                            text = "Display over other apps"
-                            setTextColor(inkPrimary)
-                            textSize = 14.5f
-                        })
-                        addView(TextView(this@MainActivity).apply {
-                            text = "Required for ball, edge strips & popup"
-                            setTextColor(inkSecondary)
-                            textSize = 12f
-                        })
-                    }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                    addView(makeButton(
-                        label = if (canDraw) "Granted ✓" else "Grant",
-                        textColor = if (canDraw) mint else onAccentColor,
-                        fill = if (canDraw) surfaceElevated else accentColor,
-                        stroke = if (canDraw) Color.parseColor("#224234") else accentColor
-                    ) {
-                        if (!canDraw) {
-                            startActivity(
-                                Intent(
-                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    Uri.parse("package:$packageName")
-                                )
-                            )
-                        }
-                    }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38f)))
-                })
-
-                addView(rowDivider(dp(12f)))
-
-                addView(LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    addView(LinearLayout(this@MainActivity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        addView(TextView(this@MainActivity).apply {
-                            text = "Screen Lock (optional)"
-                            setTextColor(inkPrimary)
-                            textSize = 14.5f
-                        })
-                        addView(TextView(this@MainActivity).apply {
-                            text = "Minimal force-lock Device Admin only"
-                            setTextColor(inkSecondary)
-                            textSize = 12f
-                        })
-                    }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                    addView(makeButton(
-                        label = if (lockReady) "Ready ✓" else "Enable",
-                        textColor = if (lockReady) mint else inkPrimary,
-                        fill = surfaceElevated,
-                        stroke = if (lockReady) Color.parseColor("#224234") else Color.parseColor("#2A2E38")
-                    ) {
-                        if (!lockReady) {
-                            startActivity(LockAdminReceiver.createEnableIntent(this@MainActivity))
-                        }
-                    }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38f)))
-                })
-            }
-            rootContainer.addView(permCard, cardGap(dp(20f)))
-
-            rootContainer.addView(makeButton(
-                label = "Continue  →",
-                textColor = onAccentColor,
-                fill = accentColor,
-                stroke = accentColor
+            val sheet = makeSheet()
+            sheet.addView(actionRow(
+                title = "Display over apps",
+                subtitle = if (canDraw) "Granted" else "For ball, edge & popup",
+                trailing = if (canDraw) "Done" else "Allow",
+                trailingAccent = !canDraw
             ) {
-                onboardingStep = 1
-                render()
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48f)))
-        } else {
-            rootContainer.addView(TextView(this).apply {
-                text = "Pick your\nstarter setup."
-                setTextColor(inkPrimary)
-                textSize = 30f
-                letterSpacing = -0.025f
-                setLineSpacing(dp(2f).toFloat(), 1f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                setPadding(dp(2f), 0, dp(2f), dp(10f))
+                if (!canDraw) {
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                }
             })
-            rootContainer.addView(TextView(this).apply {
-                text = "You can customize every gesture, slider, and color anytime."
-                setTextColor(inkSecondary)
-                textSize = 13.5f
-                setPadding(dp(2f), 0, dp(2f), dp(22f))
+            sheet.addView(UiTheme.hairline(this, p.divider))
+            sheet.addView(actionRow(
+                title = "Screen lock",
+                subtitle = if (lockReady) "Ready" else "Optional",
+                trailing = if (lockReady) "Done" else "Enable",
+                trailingAccent = false
+            ) {
+                if (!lockReady) {
+                    startActivity(LockAdminReceiver.createEnableIntent(this))
+                }
+            })
+            contentColumn.addView(sheet, gap(dp(22f)))
+
+            contentColumn.addView(UiTheme.makeCtaButton(this, "Continue", p, reduceEffects) {
+                onboardingStep = 1
+                render(preserveScroll = false)
+            }, matchWrap(dp(50f)))
+        } else {
+            contentColumn.addView(heroTitle("Pick a starting\nsetup."))
+            contentColumn.addView(subCopy("Change anything later in Gestures.").apply {
+                setPadding(dp(2f), dp(6f), dp(2f), dp(24f))
             })
 
-            StarterPreset.entries.forEach { preset ->
-                val pCard = makeCard().apply {
-                    attachPressScale(this, 0.98f)
+            val sheet = makeSheet()
+            StarterPreset.entries.forEachIndexed { idx, preset ->
+                if (idx > 0) sheet.addView(UiTheme.hairline(this, p.divider))
+                sheet.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(4f), dp(16f), dp(4f), dp(16f))
+                    if (!reduceEffects) UiTheme.attachPressScale(this, 0.985f)
                     setOnClickListener {
                         prefs.applyPreset(preset)
                         prefs.onboardingDone = true
                         ensureServiceState()
-                        Toast.makeText(this@MainActivity, "${preset.title} preset applied", Toast.LENGTH_SHORT).show()
-                        render()
+                        render(preserveScroll = false)
                     }
-                    addView(TextView(this@MainActivity).apply {
-                        text = preset.title
-                        setTextColor(inkPrimary)
-                        textSize = 17f
-                        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                    })
-                    addView(TextView(this@MainActivity).apply {
-                        text = preset.summary
-                        setTextColor(inkSecondary)
-                        textSize = 12.5f
-                        setPadding(0, dp(4f), 0, 0)
-                    })
-                }
-                rootContainer.addView(pCard, cardGap(dp(12f)))
+                    addView(LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(TextView(this@MainActivity).apply {
+                            text = preset.title
+                            setTextColor(p.ink)
+                            textSize = 15.5f
+                            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                        })
+                        addView(TextView(this@MainActivity).apply {
+                            text = preset.summary
+                            setTextColor(p.muted)
+                            textSize = 12.5f
+                            setPadding(0, dp(2f), 0, 0)
+                        })
+                    }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10f) })
+                    addView(chevronIcon())
+                })
             }
+            contentColumn.addView(sheet, gap(dp(20f)))
 
-            rootContainer.addView(LinearLayout(this).apply {
+            contentColumn.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                addView(makeButton("← Back", inkSecondary, cardFill, cardBorder) {
+                addView(UiTheme.makeButton(this@MainActivity, "Back", p.muted, p.surface, p.border, reduceEffects, p.btnRadiusDp) {
                     onboardingStep = 0
-                    render()
-                }, LinearLayout.LayoutParams(0, dp(44f), 1f).apply { marginEnd = dp(8f) })
-                addView(makeButton("Skip setup", inkPrimary, surfaceElevated, cardBorder) {
+                    render(preserveScroll = false)
+                }, LinearLayout.LayoutParams(0, dp(46f), 1f).apply { marginEnd = dp(10f) })
+                addView(UiTheme.makeButton(this@MainActivity, "Skip", p.ink, p.surface2, p.divider, reduceEffects, p.btnRadiusDp) {
                     prefs.onboardingDone = true
                     ensureServiceState()
-                    render()
-                }, LinearLayout.LayoutParams(0, dp(44f), 1f))
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(8f)
-            })
-        }
-    }
-
-    private fun addHeader() {
-        rootContainer.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2f), 0, dp(2f), dp(18f))
-
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(TextView(this@MainActivity).apply {
-                    text = "BACKUPKEYS"
-                    setTextColor(inkMuted)
-                    textSize = 10.5f
-                    letterSpacing = 0.22f
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                })
-                addView(TextView(this@MainActivity).apply {
-                    text = "Controls"
-                    setTextColor(inkPrimary)
-                    textSize = 30f
-                    letterSpacing = -0.025f
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                })
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-
-            // Minimal version pill
-            addView(TextView(this@MainActivity).apply {
-                text = "v2.4.0"
-                setTextColor(inkSecondary)
-                textSize = 11f
-                letterSpacing = 0.06f
-                fontFeatureSettings = "tnum"
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                background = pillDrawable(surfaceElevated, cardBorder, 99f)
-                setPadding(dp(11f), dp(5f), dp(11f), dp(5f))
-            })
-        })
-    }
-
-    private fun addHeroCard() {
-        val canDraw = Settings.canDrawOverlays(this)
-        val lockReady = LockAdminReceiver.isActive(this)
-        val running = BackupKeysService.isRunning
-        val isLive = canDraw && running
-
-        val card = makeCard(strokeColor = if (isLive) Color.parseColor("#244234") else cardBorder).apply {
-            // Top eyebrow status pill
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                val dot = View(this@MainActivity).apply {
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(if (isLive) mint else amber)
-                    }
-                }
-                addView(dot, LinearLayout.LayoutParams(dp(7f), dp(7f)).apply { marginEnd = dp(8f) })
-                addView(TextView(this@MainActivity).apply {
-                    text = when {
-                        !canDraw -> "PERMISSION REQUIRED"
-                        running -> "ACTIVE  ·  ZERO IDLE POLLING"
-                        else -> "PAUSED"
-                    }
-                    setTextColor(if (isLive) mint else amber)
-                    textSize = 10.5f
-                    letterSpacing = 0.14f
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                })
-            }, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10f) })
-
-            // Bold headline
-            addView(TextView(this@MainActivity).apply {
-                text = when {
-                    !canDraw -> "Allow display\nover other apps"
-                    running -> "Always ready,\nbattery quiet."
-                    else -> "Overlay service\nis stopped"
-                }
-                setTextColor(inkPrimary)
-                textSize = 22f
-                letterSpacing = -0.02f
-                setLineSpacing(dp(2f).toFloat(), 1f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            })
-
-            addView(TextView(this@MainActivity).apply {
-                text = "Pure OLED black · No Accessibility · No internet permission"
-                setTextColor(inkSecondary)
-                textSize = 12f
-                setPadding(0, dp(6f), 0, dp(16f))
-            })
-
-            // CRED-style crisp monochrome primary CTA + Lock Admin secondary pill
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                addView(makeButton(
-                    label = when {
-                        !canDraw -> "Grant overlay"
-                        running -> "Stop service"
-                        else -> "Start service"
-                    },
-                    textColor = if (!canDraw || !running) onAccentColor else inkPrimary,
-                    fill = if (!canDraw || !running) accentColor else surfaceElevated,
-                    stroke = if (!canDraw || !running) accentColor else Color.parseColor("#2A2E38")
-                ) {
-                    when {
-                        !canDraw -> startActivity(
-                            Intent(
-                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                Uri.parse("package:$packageName")
-                            )
-                        )
-                        running -> {
-                            prefs.serviceEnabled = false
-                            BackupKeysService.stop(this@MainActivity)
-                            rootContainer.postDelayed({ render() }, 180L)
-                        }
-                        else -> {
-                            prefs.serviceEnabled = true
-                            BackupKeysService.start(this@MainActivity)
-                            rootContainer.postDelayed({ render() }, 180L)
-                        }
-                    }
-                }, LinearLayout.LayoutParams(0, dp(46f), 1.15f).apply { marginEnd = dp(8f) })
-
-                addView(makeButton(
-                    label = if (lockReady) "Lock ready ✓" else "Enable lock",
-                    textColor = if (lockReady) mint else inkPrimary,
-                    fill = surfaceElevated,
-                    stroke = if (lockReady) Color.parseColor("#224234") else Color.parseColor("#2A2E38")
-                ) {
-                    if (lockReady) {
-                        AlertDialog.Builder(this@MainActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                            .setTitle("Screen Lock active")
-                            .setMessage("Uses only the minimal force-lock Device Admin policy. Disable it here anytime before uninstalling.")
-                            .setPositiveButton("Disable") { _, _ ->
-                                LockAdminReceiver.disable(this@MainActivity)
-                                rootContainer.postDelayed({ render() }, 200L)
-                            }
-                            .setNegativeButton("Keep", null)
-                            .show()
-                    } else {
-                        startActivity(LockAdminReceiver.createEnableIntent(this@MainActivity))
-                    }
+                    render(preserveScroll = false)
                 }, LinearLayout.LayoutParams(0, dp(46f), 1f))
             })
         }
-        rootContainer.addView(card, cardGap(dp(10f)))
     }
 
-    private fun addQuickActionsStrip() {
-        rootContainer.addView(LinearLayout(this).apply {
+    // -------------------------------------------------------------------------
+    // TAB 1: HOME
+    // -------------------------------------------------------------------------
+    private fun renderHome() {
+        val canDraw = Settings.canDrawOverlays(this)
+        val running = BackupKeysService.isRunning
+        val isLive = canDraw && running
+
+        // Status row
+        contentColumn.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(makeButton(
-                label = "Volume Bar",
-                textColor = inkPrimary,
-                fill = cardFill,
-                stroke = cardBorder
-            ) {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(View(this@MainActivity).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (isLive) p.accentDot else p.subtle)
+                }
+            }, LinearLayout.LayoutParams(dp(7f), dp(7f)).apply { marginEnd = dp(8f) })
+            addView(TextView(this@MainActivity).apply {
+                text = when {
+                    !canDraw -> "Setup needed"
+                    running -> "Active"
+                    else -> "Paused"
+                }
+                setTextColor(p.muted)
+                textSize = 12.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(TextView(this@MainActivity).apply {
+                text = "v5"
+                setTextColor(p.subtle)
+                textSize = 12f
+                fontFeatureSettings = "tnum"
+            })
+        }, gap(dp(8f)))
+
+        contentColumn.addView(pageTitle("BackupKeys"), gap(dp(20f)))
+
+        // Calm Hero Preview Sheet (shows live phone outline with active Ball & Edge strips!)
+        val hero = makeSheet().apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20f), dp(26f), dp(20f), dp(20f))
+
+            addView(buildPhoneOutlinePreview(), LinearLayout.LayoutParams(dp(110f), dp(192f)).apply {
+                bottomMargin = dp(24f)
+            })
+
+            val ctaLabel = when {
+                !canDraw -> "Allow overlay"
+                running -> "Pause"
+                else -> "Start"
+            }
+            addView(UiTheme.makeCtaButton(this@MainActivity, ctaLabel, p, reduceEffects) {
+                when {
+                    !canDraw -> startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                    running -> {
+                        prefs.serviceEnabled = false
+                        BackupKeysService.stop(this@MainActivity)
+                        rootShell.postDelayed({ render() }, 180L)
+                    }
+                    else -> {
+                        prefs.serviceEnabled = true
+                        BackupKeysService.start(this@MainActivity)
+                        rootShell.postDelayed({ render() }, 180L)
+                    }
+                }
+            }, matchWrap(dp(48f)))
+        }
+        contentColumn.addView(hero, gap(dp(14f)))
+
+        // 3 Crisp Quick Action Tiles
+        contentColumn.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(quickTile(R.drawable.ic_volume, "Volume") {
                 ActionExecutor.run(this@MainActivity, BackupAction.VOLUME_BAR, haptic = true)
-            }, LinearLayout.LayoutParams(0, dp(44f), 1f).apply { marginEnd = dp(8f) })
+            }, LinearLayout.LayoutParams(0, dp(82f), 1f).apply { marginEnd = dp(10f) })
+            addView(quickTile(R.drawable.ic_ball, "Popup") {
+                ActionExecutor.run(this@MainActivity, BackupAction.GLASSY_POPUP, openSettingsIfUnavailable = true, haptic = true)
+            }, LinearLayout.LayoutParams(0, dp(82f), 1f).apply { marginEnd = dp(10f) })
+            addView(quickTile(R.drawable.ic_lock, "Lock") {
+                ActionExecutor.run(this@MainActivity, BackupAction.LOCK_SCREEN, openSettingsIfUnavailable = true, haptic = true)
+            }, LinearLayout.LayoutParams(0, dp(82f), 1f))
+        }, gap(dp(14f)))
 
-            addView(makeButton(
-                label = "Glassy Popup",
-                textColor = inkPrimary,
-                fill = cardFill,
-                stroke = cardBorder
-            ) {
-                ActionExecutor.run(
-                    this@MainActivity,
-                    BackupAction.GLASSY_POPUP,
-                    openSettingsIfUnavailable = true,
-                    haptic = true
-                )
-            }, LinearLayout.LayoutParams(0, dp(44f), 1f).apply { marginEnd = dp(8f) })
-
-            addView(makeButton(
-                label = "Gesture Tour",
-                textColor = ice,
-                fill = cardFill,
-                stroke = cardBorder
-            ) {
-                GestureTourDialog.show(this@MainActivity, prefs, startStep = 0)
-            }, LinearLayout.LayoutParams(0, dp(44f), 1f))
-        }, cardGap(dp(18f)))
-
-        addSectionLabel("APPEARANCE & PRESETS")
-    }
-
-    private fun addAppearanceAndPresetsCard() {
-        val card = makeCard().apply {
+        // Active gesture summary link -> Gestures tab
+        val enabledNames = buildList {
+            if (prefs.ballEnabled) add("Ball")
+            if (prefs.edgeEnabled) add("Edge")
+            if (prefs.shakeEnabled) add("Shake")
+            if (prefs.backTapEnabled) add("Back Tap")
+            if (prefs.proxEnabled) add("Proximity")
+            if (prefs.flipEnabled) add("Flip")
+        }
+        val summary = if (enabledNames.isEmpty()) "No gestures active" else enabledNames.joinToString(" · ")
+        val linkRow = makeSheet().apply {
+            setPadding(dp(18f), dp(15f), dp(16f), dp(15f))
+            if (!reduceEffects) UiTheme.attachPressScale(this, 0.985f)
+            setOnClickListener {
+                currentTab = Tab.GESTURES
+                render(preserveScroll = false)
+            }
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 addView(TextView(this@MainActivity).apply {
-                    text = "Accent"
-                    setTextColor(inkPrimary)
-                    textSize = 14f
+                    text = summary
+                    setTextColor(p.muted)
+                    textSize = 13f
                 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-
-                AccentTheme.entries.forEach { theme ->
-                    val selected = prefs.accentTheme == theme
-                    val swatch = FrameLayout(this@MainActivity).apply {
-                        background = GradientDrawable().apply {
-                            shape = GradientDrawable.OVAL
-                            setColor(theme.accentColor)
-                            setStroke(
-                                dp(if (selected) 2.5f else 1f),
-                                if (selected) Color.parseColor("#2EE59D") else Color.parseColor("#333844")
-                            )
-                        }
-                        contentDescription = theme.label
-                        attachPressScale(this, 0.90f)
-                        setOnClickListener {
-                            prefs.accentTheme = theme
-                            BackupKeysService.instance?.applyConfig()
-                            render()
-                        }
-                    }
-                    addView(swatch, LinearLayout.LayoutParams(dp(26f), dp(26f)).apply {
-                        marginStart = dp(10f)
-                    })
-                }
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(12f)
-            })
-
-            addView(rowDivider(dp(4f)))
-            addView(innerLabel("QUICK PRESETS"))
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                StarterPreset.entries.forEachIndexed { idx, preset ->
-                    addView(makeButton(
-                        label = preset.title,
-                        textColor = inkPrimary,
-                        fill = surfaceElevated,
-                        stroke = Color.parseColor("#262A34")
-                    ) {
-                        prefs.applyPreset(preset)
-                        BackupKeysService.instance?.applyConfig()
-                        Toast.makeText(this@MainActivity, "${preset.title} applied", Toast.LENGTH_SHORT).show()
-                        render()
-                    }, LinearLayout.LayoutParams(0, dp(38f), 1f).apply {
-                        if (idx < StarterPreset.entries.lastIndex) marginEnd = dp(6f)
-                    })
-                }
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(6f)
+                addView(chevronIcon())
             })
         }
-        rootContainer.addView(card, cardGap(dp(12f)))
-        addSectionLabel("GESTURES & SURFACES")
+        contentColumn.addView(linkRow)
     }
 
-    private fun addReliabilityCard() {
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        val unrestricted = pm.isIgnoringBatteryOptimizations(packageName)
+    private fun buildPhoneOutlinePreview(): FrameLayout {
+        val frameStroke = if (p.style == UiStyle.GLOSSY_DREAMY) Color.argb(72, 255, 255, 255) else Color.parseColor("#2A2A2F")
+        val screenFill = if (p.style == UiStyle.GLOSSY_DREAMY) {
+            GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.argb(56, 167, 139, 250), Color.parseColor("#07070F"), Color.argb(40, 45, 212, 191))
+            )
+        } else {
+            GradientDrawable().apply { setColor(Color.parseColor("#050506")) }
+        }.apply {
+            cornerRadius = dpF(20f)
+            setStroke(dp(1.5f), frameStroke)
+        }
 
-        val card = makeCard().apply {
-            addView(LinearLayout(this@MainActivity).apply {
+        return FrameLayout(this).apply {
+            background = screenFill
+            // Notch pill
+            addView(View(this@MainActivity).apply {
+                background = UiTheme.pillDrawable(this@MainActivity, frameStroke, Color.TRANSPARENT, 99f)
+            }, FrameLayout.LayoutParams(dp(28f), dp(4f), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = dp(10f)
+            })
+
+            // Edge strips (live preview!)
+            if (prefs.edgeEnabled) {
+                val h = (dp(192f) * (prefs.edgeHeightPercent / 100f)).toInt().coerceAtLeast(dp(18f))
+                val top = (dp(192f) * (prefs.edgeTopPercent / 100f)).toInt().coerceIn(0, (dp(192f) - h).coerceAtLeast(0))
+                val drawStrip: (Boolean) -> Unit = { isRight ->
+                    addView(View(this@MainActivity).apply {
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.RECTANGLE
+                            val r = dpF(4f)
+                            cornerRadii = if (isRight) floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
+                            else floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
+                            setColor(p.ctaFillStart)
+                            alpha = 225
+                        }
+                    }, FrameLayout.LayoutParams(dp(4f), h, Gravity.TOP or if (isRight) Gravity.END else Gravity.START).apply {
+                        topMargin = top
+                    })
+                }
+                if (prefs.edgeSide == EdgeSide.LEFT || prefs.edgeSide == EdgeSide.BOTH) drawStrip(false)
+                if (prefs.edgeSide == EdgeSide.RIGHT || prefs.edgeSide == EdgeSide.BOTH) drawStrip(true)
+            }
+
+            // Assistive Ball (live preview!)
+            if (prefs.ballEnabled) {
+                val bSize = dp(18f)
+                val topY = ((dp(192f) - bSize) * prefs.ballYFraction).toInt().coerceIn(dp(20f), dp(192f) - bSize - dp(8f))
+                addView(FrameLayout(this@MainActivity).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(p.surface2)
+                        setStroke(dp(1.5f), p.ink)
+                    }
+                    addView(View(this@MainActivity).apply {
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(p.accentDot)
+                        }
+                    }, FrameLayout.LayoutParams(dp(5f), dp(5f), Gravity.CENTER))
+                }, FrameLayout.LayoutParams(bSize, bSize, Gravity.TOP or if (prefs.ballSideRight) Gravity.END else Gravity.START).apply {
+                    topMargin = topY
+                    marginEnd = if (prefs.ballSideRight) dp(6f) else 0
+                    marginStart = if (!prefs.ballSideRight) dp(6f) else 0
+                })
+            }
+        }
+    }
+
+    private fun quickTile(iconRes: Int, label: String, onClick: () -> Unit): LinearLayout =
+        makeSheet().apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8f), dp(16f), dp(8f), dp(14f))
+            if (!reduceEffects) UiTheme.attachPressScale(this, 0.96f)
+            setOnClickListener { onClick() }
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(iconRes)
+                setColorFilter(p.ink)
+            }, LinearLayout.LayoutParams(dp(20f), dp(20f)).apply { bottomMargin = dp(6f) })
+            addView(TextView(this@MainActivity).apply {
+                text = label
+                setTextColor(p.muted)
+                textSize = 12f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            })
+        }
+
+    // -------------------------------------------------------------------------
+    // TAB 2: GESTURES
+    // -------------------------------------------------------------------------
+    private fun renderGestures() {
+        contentColumn.addView(pageTitle("Gestures"))
+        contentColumn.addView(subCopy("Tap any row to customize or test.").apply {
+            setPadding(dp(2f), dp(4f), dp(2f), dp(20f))
+        })
+
+        val sheet = makeSheet()
+        val rows = listOf(
+            Triple(Editor.BALL, R.drawable.ic_ball, Triple("Assistive Ball", "${prefs.ballStyle.label} · ${prefs.ballTuckMode.label}", prefs.ballEnabled)),
+            Triple(Editor.EDGE, R.drawable.ic_edge, Triple("Edge Swipe", "${prefs.edgeSide.label} · ${if (prefs.edgeSlideVolume) "Slide" else "Swipe"}", prefs.edgeEnabled)),
+            Triple(Editor.SHAKE, R.drawable.ic_shake, Triple("Shake", prefs.shakeMode.label.substringBefore(" ("), prefs.shakeEnabled)),
+            Triple(Editor.BACK_TAP, R.drawable.ic_backtap, Triple("Back Tap", "${prefs.backTapCount.label} · ${prefs.backTapStrictness.label}", prefs.backTapEnabled)),
+            Triple(Editor.PROX, R.drawable.ic_prox, Triple("Proximity", prefs.proxAction.label, prefs.proxEnabled)),
+            Triple(Editor.FLIP, R.drawable.ic_flip, Triple("Flip", prefs.flipAction.label, prefs.flipEnabled))
+        )
+
+        rows.forEachIndexed { idx, (ed, iconRes, info) ->
+            if (idx > 0) sheet.addView(UiTheme.hairline(this, p.divider, 54f))
+            val (title, sub, enabled) = info
+            sheet.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(2f), 0, dp(4f))
+                setPadding(dp(2f), dp(13f), dp(2f), dp(13f))
+                setOnClickListener {
+                    openEditor = ed
+                    render(preserveScroll = false)
+                }
+
+                addView(FrameLayout(this@MainActivity).apply {
+                    background = UiTheme.pillDrawable(this@MainActivity, p.surface2, Color.TRANSPARENT, p.btnRadiusDp - 2f)
+                    addView(ImageView(this@MainActivity).apply {
+                        setImageResource(iconRes)
+                        setColorFilter(if (enabled) p.ink else p.subtle)
+                    }, FrameLayout.LayoutParams(dp(18f), dp(18f), Gravity.CENTER))
+                }, LinearLayout.LayoutParams(dp(36f), dp(36f)).apply { marginEnd = dp(12f) })
 
                 addView(LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     addView(TextView(this@MainActivity).apply {
-                        text = if (unrestricted) "Battery unrestricted" else "Battery optimization ON"
-                        setTextColor(inkPrimary)
-                        textSize = 14f
+                        text = title
+                        setTextColor(p.ink)
+                        textSize = 14.5f
+                        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                     })
                     addView(TextView(this@MainActivity).apply {
-                        text = if (unrestricted) {
-                            "Protected against aggressive OEM background kills"
-                        } else {
-                            "Set to Unrestricted so overlays stay alive reliably"
-                        }
-                        setTextColor(inkSecondary)
-                        textSize = 11.5f
-                        setPadding(0, dp(1f), 0, 0)
+                        text = sub
+                        setTextColor(p.muted)
+                        textSize = 12f
                     })
-                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(10f)
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10f) })
+
+                addView(ToggleSwitchView(this@MainActivity, p, reduceEffects, enabled) { on ->
+                    setGestureEnabled(ed, on)
+                    render()
                 })
-
-                addView(makeButton(
-                    label = if (unrestricted) "OK ✓" else "Fix",
-                    textColor = if (unrestricted) mint else Color.BLACK,
-                    fill = if (unrestricted) surfaceElevated else amber,
-                    stroke = if (unrestricted) Color.parseColor("#224234") else amber
-                ) {
-                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                        data = Uri.parse("package:$packageName")
-                    }
-                    startActivity(intent)
-                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36f)))
-            })
-
-            addView(rowDivider(dp(8f)))
-
-            addView(switchRow(
-                title = "Start on boot",
-                subtitle = "Restores overlays automatically after a phone restart",
-                checked = prefs.startOnBoot
-            ) { prefs.startOnBoot = it })
-
-            addView(rowDivider(dp(6f)))
-
-            addView(switchRow(
-                title = "Haptic feedback",
-                subtitle = "Subtle vibration tick when a gesture fires",
-                checked = prefs.hapticsEnabled
-            ) { prefs.hapticsEnabled = it })
-
-            addView(rowDivider(dp(6f)))
-
-            addView(switchRow(
-                title = "Lite / Low-end mode",
-                subtitle = "Disables live blur & UI animations for maximum smoothness",
-                checked = prefs.lowEndMode
-            ) {
-                prefs.lowEndMode = it
-                render()
             })
         }
-        rootContainer.addView(card, cardGap(dp(16f)))
+        contentColumn.addView(sheet, gap(dp(14f)))
+
+        // Practice tour entry
+        val tourSheet = makeSheet().apply {
+            setPadding(dp(18f), dp(15f), dp(16f), dp(15f))
+            if (!reduceEffects) UiTheme.attachPressScale(this, 0.985f)
+            setOnClickListener { GestureTourDialog.show(this@MainActivity, prefs, startStep = 0) }
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(TextView(this@MainActivity).apply {
+                    text = "Practice tour"
+                    setTextColor(p.ink)
+                    textSize = 14.5f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(chevronIcon())
+            })
+        }
+        contentColumn.addView(tourSheet)
     }
 
-    private fun addBallSection() {
-        val body = addAccordionCard(
-            key = "ball",
-            title = "Assistive Ball",
-            subtitle = "${prefs.ballStyle.label} · ${prefs.ballTuckMode.label}",
-            badge = if (prefs.ballEnabled) "ON" else "OFF",
-            badgeColor = if (prefs.ballEnabled) mint else inkMuted
-        ) ?: return
+    private fun setGestureEnabled(ed: Editor, on: Boolean) {
+        when (ed) {
+            Editor.BALL -> prefs.ballEnabled = on
+            Editor.EDGE -> prefs.edgeEnabled = on
+            Editor.SHAKE -> prefs.shakeEnabled = on
+            Editor.BACK_TAP -> prefs.backTapEnabled = on
+            Editor.PROX -> prefs.proxEnabled = on
+            Editor.FLIP -> prefs.flipEnabled = on
+            Editor.POPUP -> Unit
+        }
+    }
 
-        body.addView(switchRow(
-            title = "Enable Assistive Ball",
-            subtitle = "Unregistered from memory when turned off",
-            checked = prefs.ballEnabled
-        ) { prefs.ballEnabled = it; render() })
+    // -------------------------------------------------------------------------
+    // TAB 3: SETTINGS
+    // -------------------------------------------------------------------------
+    private fun renderSettings() {
+        contentColumn.addView(pageTitle("Settings"), gap(dp(18f)))
 
-        body.addView(buildBallPreviewCard())
-        body.addView(makeButton("Practice Ball gestures  →", inkPrimary, surfaceElevated, cardBorder) {
-            GestureTourDialog.show(this, prefs, startStep = 0)
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38f)).apply {
-            topMargin = dp(4f)
-            bottomMargin = dp(6f)
+        // Appearance
+        contentColumn.addView(groupLabel("Appearance"))
+        val lookSheet = makeSheet()
+        lookSheet.addView(navRow("Theme", prefs.uiStyle.label) {
+            BottomSheetPicker.show(
+                this, p, "Theme",
+                UiStyle.entries.map { "${it.label} — ${it.subtitle.substringBefore(",")}" },
+                UiStyle.entries.indexOf(prefs.uiStyle)
+            ) {
+                prefs.uiStyle = UiStyle.entries[it]
+                BackupKeysService.instance?.applyConfig()
+                render()
+            }
         })
-        body.addView(rowDivider())
-        body.addView(pickerRow("Style", prefs.ballStyle.label) {
-            showChoiceDialog("Ball Style", BallStyle.entries.map { it.label }) {
+        lookSheet.addView(UiTheme.hairline(this, p.divider))
+        lookSheet.addView(navRow("Accent", prefs.accentTheme.label) {
+            BottomSheetPicker.show(
+                this, p, "Accent",
+                AccentTheme.entries.map { it.label },
+                AccentTheme.entries.indexOf(prefs.accentTheme)
+            ) {
+                prefs.accentTheme = AccentTheme.entries[it]
+                BackupKeysService.instance?.applyConfig()
+                render()
+            }
+        })
+        lookSheet.addView(UiTheme.hairline(this, p.divider))
+        lookSheet.addView(navRow("Popup", if (prefs.popupBlurEnabled) "Auto blur" else "Solid") {
+            openEditor = Editor.POPUP
+            render(preserveScroll = false)
+        })
+        lookSheet.addView(UiTheme.hairline(this, p.divider))
+        lookSheet.addView(navRow("Apply preset", "") {
+            BottomSheetPicker.show(this, p, "Starter preset", StarterPreset.entries.map { it.title }) {
+                prefs.applyPreset(StarterPreset.entries[it])
+                BackupKeysService.instance?.applyConfig()
+                toast("${StarterPreset.entries[it].title} applied")
+                render()
+            }
+        })
+        contentColumn.addView(lookSheet, gap(dp(18f)))
+
+        // System
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val unrestricted = pm.isIgnoringBatteryOptimizations(packageName)
+        val lockReady = LockAdminReceiver.isActive(this)
+
+        contentColumn.addView(groupLabel("System"))
+        val sysSheet = makeSheet()
+        sysSheet.addView(toggleRow("Start on boot", prefs.startOnBoot) { prefs.startOnBoot = it })
+        sysSheet.addView(UiTheme.hairline(this, p.divider))
+        sysSheet.addView(navRow("Battery", if (unrestricted) "OK" else "Optimize") {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:$packageName")
+            })
+        })
+        sysSheet.addView(UiTheme.hairline(this, p.divider))
+        sysSheet.addView(navRow("Screen lock", if (lockReady) "Ready" else "Enable") {
+            if (lockReady) {
+                BottomSheetPicker.show(this, p, "Screen lock permission", listOf("Keep enabled", "Disable (for uninstall)")) {
+                    if (it == 1) {
+                        LockAdminReceiver.disable(this)
+                        rootShell.postDelayed({ render() }, 200L)
+                    }
+                }
+            } else {
+                startActivity(LockAdminReceiver.createEnableIntent(this))
+            }
+        })
+        sysSheet.addView(UiTheme.hairline(this, p.divider))
+        sysSheet.addView(toggleRow("Haptics", prefs.hapticsEnabled) { prefs.hapticsEnabled = it })
+        sysSheet.addView(UiTheme.hairline(this, p.divider))
+        sysSheet.addView(toggleRow("Lite mode", prefs.lowEndMode) {
+            prefs.lowEndMode = it
+            render()
+        })
+        contentColumn.addView(sysSheet, gap(dp(18f)))
+
+        // Data
+        contentColumn.addView(groupLabel("Data"))
+        val dataSheet = makeSheet()
+        dataSheet.addView(navRow("Export settings", "") {
+            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/json"
+                putExtra(Intent.EXTRA_TITLE, "backupkeys-settings.json")
+            }, REQ_EXPORT)
+        })
+        dataSheet.addView(UiTheme.hairline(this, p.divider))
+        dataSheet.addView(navRow("Import settings", "") {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain"))
+            }, REQ_IMPORT)
+        })
+        dataSheet.addView(UiTheme.hairline(this, p.divider))
+        dataSheet.addView(navRow("Replay setup", "") {
+            onboardingStep = 0
+            prefs.onboardingDone = false
+            render(preserveScroll = false)
+        })
+        dataSheet.addView(UiTheme.hairline(this, p.divider))
+        dataSheet.addView(navRow("Reset defaults", "", valueColor = UiTheme.CORAL) {
+            BottomSheetPicker.show(this, p, "Reset all settings?", listOf("Cancel", "Reset to defaults")) {
+                if (it == 1) {
+                    prefs.resetDefaults()
+                    toast("Defaults restored")
+                    render()
+                }
+            }
+        })
+        contentColumn.addView(dataSheet, gap(dp(18f)))
+
+        // Extras
+        contentColumn.addView(groupLabel("Shortcuts & widgets"))
+        val extraSheet = makeSheet()
+        extraSheet.addView(navRow("Pin Volume widget", "") { pinWidget(VolumeWidgetProvider::class.java) })
+        extraSheet.addView(UiTheme.hairline(this, p.divider))
+        extraSheet.addView(navRow("Pin Lock widget", "") { pinWidget(LockWidgetProvider::class.java) })
+        contentColumn.addView(extraSheet, gap(dp(18f)))
+
+        contentColumn.addView(TextView(this).apply {
+            text = "BackupKeys v5  ·  KUSHAL"
+            gravity = Gravity.CENTER
+            setTextColor(p.subtle)
+            textSize = 11.5f
+        })
+    }
+
+    // -------------------------------------------------------------------------
+    // FOCUSED DRILL-DOWN EDITORS
+    // -------------------------------------------------------------------------
+    private fun renderEditor(ed: Editor) {
+        val headerTitle = when (ed) {
+            Editor.BALL -> "Assistive Ball"
+            Editor.EDGE -> "Edge Swipe"
+            Editor.SHAKE -> "Shake"
+            Editor.BACK_TAP -> "Back Tap"
+            Editor.PROX -> "Proximity"
+            Editor.FLIP -> "Flip"
+            Editor.POPUP -> "Popup"
+        }
+
+        // Back header
+        contentColumn.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(16f))
+            addView(FrameLayout(this@MainActivity).apply {
+                background = UiTheme.pillDrawable(this@MainActivity, p.surface, p.border, 99f)
+                addView(ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.ic_back)
+                    setColorFilter(p.ink)
+                }, FrameLayout.LayoutParams(dp(18f), dp(18f), Gravity.CENTER))
+                setOnClickListener {
+                    openEditor = null
+                    render(preserveScroll = false)
+                }
+            }, LinearLayout.LayoutParams(dp(38f), dp(38f)).apply { marginEnd = dp(12f) })
+            addView(pageTitle(headerTitle))
+        })
+
+        when (ed) {
+            Editor.BALL -> renderBallEditor()
+            Editor.EDGE -> renderEdgeEditor()
+            Editor.SHAKE -> renderShakeEditor()
+            Editor.BACK_TAP -> renderBackTapEditor()
+            Editor.PROX -> renderProxEditor()
+            Editor.FLIP -> renderFlipEditor()
+            Editor.POPUP -> renderPopupEditor()
+        }
+    }
+
+    private fun renderBallEditor() {
+        val main = makeSheet()
+        main.addView(toggleRow("Enabled", prefs.ballEnabled) { prefs.ballEnabled = it; render() })
+        main.addView(UiTheme.hairline(this, p.divider))
+        main.addView(buildBallPreviewRow())
+        contentColumn.addView(main, gap(dp(14f)))
+
+        contentColumn.addView(groupLabel("Appearance"))
+        val look = makeSheet()
+        look.addView(navRow("Style", prefs.ballStyle.label) {
+            BottomSheetPicker.show(this, p, "Style", BallStyle.entries.map { it.label }, BallStyle.entries.indexOf(prefs.ballStyle)) {
                 prefs.ballStyle = BallStyle.entries[it]; render()
             }
         })
-        body.addView(pickerRow("Size", "${prefs.ballSize.label} (${prefs.ballSize.sizeDp.toInt()} dp)") {
-            showChoiceDialog("Ball Size", BallSize.entries.map { "${it.label} (${it.sizeDp.toInt()} dp)" }) {
+        look.addView(UiTheme.hairline(this, p.divider))
+        look.addView(navRow("Size", prefs.ballSize.label) {
+            BottomSheetPicker.show(this, p, "Size", BallSize.entries.map { it.label }, BallSize.entries.indexOf(prefs.ballSize)) {
                 prefs.ballSize = BallSize.entries[it]; render()
             }
         })
-        body.addView(sliderRow(
-            title = "Active opacity",
-            min = 10,
-            max = 100,
-            value = prefs.ballActiveAlpha,
-            format = { "$it%" },
-            onDrag = { v ->
-                previewBallIdle = false
-                ballPreviewVisual?.alpha = v / 100f
-            },
-            onChange = { prefs.ballActiveAlpha = it }
-        ))
-        body.addView(sliderRow(
-            title = "Idle opacity",
-            min = 0,
-            max = 100,
-            value = prefs.ballIdleAlpha,
-            format = { if (it == 0) "0% invisible" else "$it%" },
-            onDrag = { v ->
-                previewBallIdle = true
-                ballPreviewVisual?.alpha = v / 100f
-            },
-            onChange = { prefs.ballIdleAlpha = it }
-        ))
-        body.addView(pickerRow("Idle timeout", formatTimeout(prefs.ballIdleTimeoutMs)) {
-            val opts = listOf(2000L, 3000L, 5000L, 10000L, 30000L, 0L)
-            showChoiceDialog("Idle Timeout", opts.map(::formatTimeout)) {
-                prefs.ballIdleTimeoutMs = opts[it]; render()
-            }
-        })
-        body.addView(pickerRow("Auto-tuck when idle", prefs.ballTuckMode.label) {
-            showChoiceDialog("Auto-tuck Behavior", TuckMode.entries.map { it.label }) {
+        look.addView(UiTheme.hairline(this, p.divider))
+        look.addView(sliderRow("Active opacity", 10, 100, prefs.ballActiveAlpha, { "$it%" }, {
+            previewBallIdle = false; ballPreviewVisual?.alpha = it / 100f
+        }) { prefs.ballActiveAlpha = it })
+        look.addView(UiTheme.hairline(this, p.divider))
+        look.addView(sliderRow("Idle opacity", 0, 100, prefs.ballIdleAlpha, { "$it%" }, {
+            previewBallIdle = true; ballPreviewVisual?.alpha = it / 100f
+        }) { prefs.ballIdleAlpha = it })
+        look.addView(UiTheme.hairline(this, p.divider))
+        look.addView(navRow("Auto-tuck", prefs.ballTuckMode.label) {
+            BottomSheetPicker.show(this, p, "Auto-tuck", TuckMode.entries.map { it.label }, TuckMode.entries.indexOf(prefs.ballTuckMode)) {
                 prefs.ballTuckMode = TuckMode.entries[it]; render()
             }
         })
+        look.addView(UiTheme.hairline(this, p.divider))
+        look.addView(timeoutRow("Idle delay", prefs.ballIdleTimeoutMs) { prefs.ballIdleTimeoutMs = it; render() })
+        look.addView(UiTheme.hairline(this, p.divider))
+        look.addView(toggleRow("Lock position", prefs.ballLocked) { prefs.ballLocked = it; render() })
+        look.addView(UiTheme.hairline(this, p.divider))
+        look.addView(toggleRow("Hide in landscape", prefs.hideInLandscape) { prefs.hideInLandscape = it })
+        contentColumn.addView(look, gap(dp(14f)))
 
-        body.addView(rowDivider())
-        body.addView(switchRow(
-            title = "Lock position",
-            subtitle = if (prefs.ballLocked) "Swipe Up / Down / Inward fires actions" else "Drag to reposition · quick inward flick works",
-            checked = prefs.ballLocked
-        ) { prefs.ballLocked = it; render() })
-        body.addView(switchRow(
-            title = "Hide in landscape",
-            subtitle = "Clears videos & full-screen games",
-            checked = prefs.hideInLandscape
-        ) { prefs.hideInLandscape = it })
+        contentColumn.addView(groupLabel("Actions"))
+        val acts = makeSheet()
+        acts.addView(actionPickerRow("Single tap", prefs.ballTapAction) { prefs.ballTapAction = it; render() })
+        acts.addView(UiTheme.hairline(this, p.divider))
+        acts.addView(actionPickerRow("Double tap", prefs.ballDoubleTapAction) { prefs.ballDoubleTapAction = it; render() })
+        acts.addView(UiTheme.hairline(this, p.divider))
+        acts.addView(actionPickerRow("Long press", prefs.ballLongPressAction) { prefs.ballLongPressAction = it; render() })
+        acts.addView(UiTheme.hairline(this, p.divider))
+        acts.addView(actionPickerRow("Swipe inward", prefs.ballSwipeInAction) { prefs.ballSwipeInAction = it; render() })
+        acts.addView(UiTheme.hairline(this, p.divider))
+        acts.addView(actionPickerRow("Swipe up", prefs.ballSwipeUpAction) { prefs.ballSwipeUpAction = it; render() })
+        acts.addView(UiTheme.hairline(this, p.divider))
+        acts.addView(actionPickerRow("Swipe down", prefs.ballSwipeDownAction) { prefs.ballSwipeDownAction = it; render() })
+        contentColumn.addView(acts, gap(dp(16f)))
 
-        body.addView(innerLabel("BALL ACTIONS"))
-        body.addView(actionRow("Single tap", prefs.ballTapAction) { prefs.ballTapAction = it; render() })
-        body.addView(actionRow("Double tap", prefs.ballDoubleTapAction) { prefs.ballDoubleTapAction = it; render() })
-        body.addView(actionRow("Long press", prefs.ballLongPressAction) { prefs.ballLongPressAction = it; render() })
-        body.addView(actionRow("Swipe inward", prefs.ballSwipeInAction) { prefs.ballSwipeInAction = it; render() })
-        body.addView(actionRow("Swipe up (locked)", prefs.ballSwipeUpAction) { prefs.ballSwipeUpAction = it; render() })
-        body.addView(actionRow("Swipe down (locked)", prefs.ballSwipeDownAction) { prefs.ballSwipeDownAction = it; render() })
+        contentColumn.addView(UiTheme.makeCtaButton(this, "Practice Ball", p, reduceEffects) {
+            GestureTourDialog.show(this, prefs, startStep = 0)
+        }, matchWrap(dp(48f)))
     }
 
-    private fun addEdgeSection() {
-        val body = addAccordionCard(
-            key = "edge",
-            title = "Edge Swipe Strips",
-            subtitle = "${prefs.edgeSide.label} · ${if (prefs.edgeSlideVolume) "Slide volume ON" else "Swipe only"}",
-            badge = if (prefs.edgeEnabled) "ON" else "OFF",
-            badgeColor = if (prefs.edgeEnabled) mint else inkMuted
-        ) ?: return
-
-        body.addView(switchRow(
-            title = "Enable Edge Strips",
-            subtitle = "Zero idle CPU · Pure passive edge handles",
-            checked = prefs.edgeEnabled
-        ) { prefs.edgeEnabled = it; render() })
-        body.addView(makeButton("Practice Edge swipe  →", inkPrimary, surfaceElevated, cardBorder) {
-            GestureTourDialog.show(this, prefs, startStep = 1)
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38f)).apply {
-            topMargin = dp(4f)
-            bottomMargin = dp(6f)
-        })
-
-        body.addView(rowDivider())
-        body.addView(pickerRow("Active edge(s)", prefs.edgeSide.label) {
-            showChoiceDialog("Active Edge(s)", EdgeSide.entries.map { it.label }) {
+    private fun renderEdgeEditor() {
+        val main = makeSheet()
+        main.addView(toggleRow("Enabled", prefs.edgeEnabled) { prefs.edgeEnabled = it; render() })
+        main.addView(UiTheme.hairline(this, p.divider))
+        main.addView(navRow("Side", prefs.edgeSide.label) {
+            BottomSheetPicker.show(this, p, "Side", EdgeSide.entries.map { it.label }, EdgeSide.entries.indexOf(prefs.edgeSide)) {
                 prefs.edgeSide = EdgeSide.entries[it]; render()
             }
         })
-        body.addView(sliderRow("Vertical start", 5, 75, prefs.edgeTopPercent, { "$it%" }) {
-            prefs.edgeTopPercent = it
-            BackupKeysService.instance?.flashEdgePreview()
-        })
-        body.addView(sliderRow("Strip height", 10, 75, prefs.edgeHeightPercent, { "$it%" }) {
-            prefs.edgeHeightPercent = it
-            BackupKeysService.instance?.flashEdgePreview()
-        })
-        body.addView(sliderRow("Strip width", 10, 38, prefs.edgeWidthDp, { "$it dp" }) {
-            prefs.edgeWidthDp = it
-            BackupKeysService.instance?.flashEdgePreview()
-        })
-        body.addView(sliderRow("Edge tint", 0, 60, prefs.edgeTintAlpha, { if (it == 0) "0% hidden" else "$it%" }) {
-            prefs.edgeTintAlpha = it
-        })
-        body.addView(switchRow(
-            title = "Avoid system Back gesture",
-            subtitle = "Excludes strip area from Android 10+ edge Back swipe (up to 200 dp)",
-            checked = prefs.edgeExcludeBackGesture
-        ) { prefs.edgeExcludeBackGesture = it })
-        body.addView(switchRow(
-            title = "Continuous slide volume",
-            subtitle = "Drag up/down along the strip smoothly",
-            checked = prefs.edgeSlideVolume
-        ) { prefs.edgeSlideVolume = it })
+        main.addView(UiTheme.hairline(this, p.divider))
+        main.addView(toggleRow("Slide volume", prefs.edgeSlideVolume) { prefs.edgeSlideVolume = it })
+        main.addView(UiTheme.hairline(this, p.divider))
+        main.addView(toggleRow("Avoid Back gesture", prefs.edgeExcludeBackGesture) { prefs.edgeExcludeBackGesture = it })
+        contentColumn.addView(main, gap(dp(14f)))
 
-        body.addView(innerLabel("EDGE ACTIONS"))
-        body.addView(actionRow("Swipe inward", prefs.edgeSwipeInAction) { prefs.edgeSwipeInAction = it; render() })
-        body.addView(actionRow("Double tap", prefs.edgeDoubleTapAction) { prefs.edgeDoubleTapAction = it; render() })
-        body.addView(actionRow("Long press", prefs.edgeLongPressAction) { prefs.edgeLongPressAction = it; render() })
+        contentColumn.addView(groupLabel("Placement"))
+        val pos = makeSheet()
+        pos.addView(sliderRow("Start", 5, 75, prefs.edgeTopPercent, { "$it%" }) {
+            prefs.edgeTopPercent = it; BackupKeysService.instance?.flashEdgePreview()
+        })
+        pos.addView(UiTheme.hairline(this, p.divider))
+        pos.addView(sliderRow("Height", 10, 75, prefs.edgeHeightPercent, { "$it%" }) {
+            prefs.edgeHeightPercent = it; BackupKeysService.instance?.flashEdgePreview()
+        })
+        pos.addView(UiTheme.hairline(this, p.divider))
+        pos.addView(sliderRow("Width", 10, 38, prefs.edgeWidthDp, { "$it dp" }) {
+            prefs.edgeWidthDp = it; BackupKeysService.instance?.flashEdgePreview()
+        })
+        pos.addView(UiTheme.hairline(this, p.divider))
+        pos.addView(sliderRow("Tint", 0, 60, prefs.edgeTintAlpha, { "$it%" }) { prefs.edgeTintAlpha = it })
+        contentColumn.addView(pos, gap(dp(14f)))
+
+        contentColumn.addView(groupLabel("Actions"))
+        val acts = makeSheet()
+        acts.addView(actionPickerRow("Swipe inward", prefs.edgeSwipeInAction) { prefs.edgeSwipeInAction = it; render() })
+        acts.addView(UiTheme.hairline(this, p.divider))
+        acts.addView(actionPickerRow("Double tap", prefs.edgeDoubleTapAction) { prefs.edgeDoubleTapAction = it; render() })
+        acts.addView(UiTheme.hairline(this, p.divider))
+        acts.addView(actionPickerRow("Long press", prefs.edgeLongPressAction) { prefs.edgeLongPressAction = it; render() })
+        contentColumn.addView(acts, gap(dp(16f)))
+
+        contentColumn.addView(UiTheme.makeCtaButton(this, "Practice Edge Swipe", p, reduceEffects) {
+            GestureTourDialog.show(this, prefs, startStep = 1)
+        }, matchWrap(dp(48f)))
     }
 
-    private fun addPopupSection() {
-        val body = addAccordionCard(
-            key = "popup",
-            title = "Glassy Popup",
-            subtitle = "Live volume meter · ${if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "Real blur (API 31+)" else "OLED frost"}",
-            badge = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "BLUR" else "FROST",
-            badgeColor = ice
-        ) ?: return
-
-        body.addView(switchRow(
-            title = "Live background blur",
-            subtitle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                "Android 12+ cross-window blur behind popup"
-            } else {
-                "Uses OLED frosted fallback on this Android version"
-            },
-            checked = prefs.popupBlurEnabled
-        ) { prefs.popupBlurEnabled = it })
-        body.addView(pickerRow("Auto-dismiss", formatTimeout(prefs.popupAutoDismissMs)) {
-            val opts = listOf(3000L, 5000L, 8000L, 12000L, 0L)
-            showChoiceDialog("Auto-dismiss", opts.map(::formatTimeout)) {
-                prefs.popupAutoDismissMs = opts[it]; render()
-            }
-        })
-    }
-
-    private fun addSensorsSection() {
-        val activeCount = listOf(
-            prefs.shakeEnabled,
-            prefs.proxEnabled,
-            prefs.flipEnabled,
-            prefs.backTapEnabled
-        ).count { it }
-
-        val body = addAccordionCard(
-            key = "sensors",
-            title = "Sensor Gestures",
-            subtitle = "V2 3D shake filter · Auto-pauses when screen off",
-            badge = if (activeCount > 0) "$activeCount ON" else "OFF",
-            badgeColor = if (activeCount > 0) amber else inkMuted
-        ) ?: return
-
-        // SHAKE (V2 Rebuilt!)
-        body.addView(innerLabel("SHAKE · V2 ENGINE"))
-        body.addView(switchRow(
-            title = "Enable Shake",
-            subtitle = "3D gravity filter + Schmitt trigger (~16 Hz, screen-on only)",
-            checked = prefs.shakeEnabled
-        ) { prefs.shakeEnabled = it; render() })
-
+    private fun renderShakeEditor() {
+        val main = makeSheet()
+        main.addView(toggleRow("Enabled", prefs.shakeEnabled) { prefs.shakeEnabled = it; render() })
         if (prefs.shakeEnabled) {
-            body.addView(buildShakeMeterCard())
-            body.addView(makeButton("Calibrate Shake  →", onAccentColor, accentColor, accentColor) {
-                CalibrationDialog.showShake(this, prefs) { render() }
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)).apply {
-                bottomMargin = dp(8f)
-            })
-            body.addView(pickerRow("Detection mode", prefs.shakeMode.label) {
-                showChoiceDialog("Shake Mode", ShakeMode.entries.map { it.label }) {
-                    prefs.shakeMode = ShakeMode.entries[it]; render()
-                }
-            })
-            body.addView(sliderRow("Sensitivity", 1, 10, prefs.shakeSensitivity, { "$it / 10" }) {
-                prefs.shakeSensitivity = it
-            })
-            body.addView(cooldownRow("Cooldown", prefs.shakeCooldownMs) {
-                prefs.shakeCooldownMs = it; render()
-            })
-            body.addView(actionRow("Action", prefs.shakeAction) { prefs.shakeAction = it; render() })
+            main.addView(UiTheme.hairline(this, p.divider))
+            main.addView(buildShakeMeter())
         }
+        contentColumn.addView(main, gap(dp(14f)))
 
-        body.addView(rowDivider())
-        body.addView(innerLabel("PROXIMITY WAVE"))
-        body.addView(switchRow(
-            title = "Enable Proximity Wave",
-            subtitle = "Wave near earpiece · Disabled during phone calls",
-            checked = prefs.proxEnabled
-        ) { prefs.proxEnabled = it; render() })
-        if (prefs.proxEnabled) {
-            body.addView(makeButton("Test Proximity sensor  →", inkPrimary, surfaceElevated, cardBorder) {
-                GestureTourDialog.show(this, prefs, startStep = 2)
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38f)).apply {
-                bottomMargin = dp(6f)
-            })
-            body.addView(cooldownRow("Cooldown", prefs.proxCooldownMs) { prefs.proxCooldownMs = it; render() })
-            body.addView(actionRow("Action", prefs.proxAction) { prefs.proxAction = it; render() })
-        }
-
-        body.addView(rowDivider())
-        body.addView(innerLabel("FLIP FACE-DOWN"))
-        body.addView(switchRow(
-            title = "Enable Flip Face-Down",
-            subtitle = "Face-up → face-down flip triggers action",
-            checked = prefs.flipEnabled
-        ) { prefs.flipEnabled = it; render() })
-        if (prefs.flipEnabled) {
-            body.addView(makeButton("Test Flip orientation  →", inkPrimary, surfaceElevated, cardBorder) {
-                GestureTourDialog.show(this, prefs, startStep = 3)
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38f)).apply {
-                bottomMargin = dp(6f)
-            })
-            body.addView(cooldownRow("Cooldown", prefs.flipCooldownMs) { prefs.flipCooldownMs = it; render() })
-            body.addView(actionRow("Action", prefs.flipAction) { prefs.flipAction = it; render() })
-        }
-
-        body.addView(rowDivider())
-        body.addView(innerLabel("BACK TAP · V2.4 PRECISION ENGINE"))
-        body.addView(switchRow(
-            title = "Enable Back Tap",
-            subtitle = "50 Hz + optional gyro veto + Z-dominance (screen-on only)",
-            checked = prefs.backTapEnabled
-        ) { prefs.backTapEnabled = it; render() })
-        if (prefs.backTapEnabled) {
-            body.addView(makeButton("Calibrate & Test Back Tap  →", onAccentColor, accentColor, accentColor) {
-                CalibrationDialog.showBackTap(this, prefs) { render() }
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42f)).apply {
-                topMargin = dp(4f)
-                bottomMargin = dp(8f)
-            })
-            body.addView(pickerRow("Tap count", prefs.backTapCount.label) {
-                showChoiceDialog("Tap Count", BackTapCount.entries.map { it.label }) {
-                    prefs.backTapCount = BackTapCount.entries[it]; render()
-                }
-            })
-            body.addView(pickerRow("Strictness", prefs.backTapStrictness.label) {
-                showChoiceDialog("Strictness", BackTapStrictness.entries.map { it.label }) {
-                    prefs.backTapStrictness = BackTapStrictness.entries[it]; render()
-                }
-            })
-            val customThr = prefs.backTapCustomThreshold
-            val thrLabel = if (customThr > 0.5f) {
-                val t10 = (customThr * 10f).toInt()
-                "Calibrated (${t10 / 10}.${t10 % 10} m/s²)"
-            } else {
-                "${prefs.backTapSensitivity} / 10"
+        val cfg = makeSheet()
+        cfg.addView(navRow("Mode", prefs.shakeMode.label.substringBefore(" (")) {
+            BottomSheetPicker.show(this, p, "Shake mode", ShakeMode.entries.map { it.label }, ShakeMode.entries.indexOf(prefs.shakeMode)) {
+                prefs.shakeMode = ShakeMode.entries[it]; render()
             }
-            body.addView(sliderRow("Sensitivity ($thrLabel)", 1, 10, prefs.backTapSensitivity, { "$it / 10" }) {
-                prefs.backTapCustomThreshold = 0f
-                prefs.backTapSensitivity = it
-            })
-            body.addView(cooldownRow("Cooldown", prefs.backTapCooldownMs) { prefs.backTapCooldownMs = it; render() })
-            body.addView(actionRow("Action", prefs.backTapAction) { prefs.backTapAction = it; render() })
+        })
+        cfg.addView(UiTheme.hairline(this, p.divider))
+        cfg.addView(sliderRow("Sensitivity", 1, 10, prefs.shakeSensitivity, { "$it / 10" }) { prefs.shakeSensitivity = it })
+        cfg.addView(UiTheme.hairline(this, p.divider))
+        cfg.addView(cooldownRow("Cooldown", prefs.shakeCooldownMs) { prefs.shakeCooldownMs = it; render() })
+        cfg.addView(UiTheme.hairline(this, p.divider))
+        cfg.addView(actionPickerRow("Action", prefs.shakeAction) { prefs.shakeAction = it; render() })
+        contentColumn.addView(cfg, gap(dp(16f)))
+
+        contentColumn.addView(UiTheme.makeCtaButton(this, "Calibrate Shake", p, reduceEffects) {
+            CalibrationDialog.showShake(this, prefs) { render() }
+        }, matchWrap(dp(48f)))
+    }
+
+    private fun renderBackTapEditor() {
+        val main = makeSheet()
+        main.addView(toggleRow("Enabled", prefs.backTapEnabled) { prefs.backTapEnabled = it; render() })
+        contentColumn.addView(main, gap(dp(14f)))
+
+        val customThr = prefs.backTapCustomThreshold
+        val thrText = if (customThr > 0.5f) {
+            val t10 = (customThr * 10f).toInt()
+            "${t10 / 10}.${t10 % 10} m/s²"
+        } else "${prefs.backTapSensitivity} / 10"
+
+        val cfg = makeSheet()
+        cfg.addView(navRow("Taps", prefs.backTapCount.label) {
+            BottomSheetPicker.show(this, p, "Tap count", BackTapCount.entries.map { it.label }, BackTapCount.entries.indexOf(prefs.backTapCount)) {
+                prefs.backTapCount = BackTapCount.entries[it]; render()
+            }
+        })
+        cfg.addView(UiTheme.hairline(this, p.divider))
+        cfg.addView(navRow("Strictness", prefs.backTapStrictness.label) {
+            BottomSheetPicker.show(this, p, "Strictness", BackTapStrictness.entries.map { it.label }, BackTapStrictness.entries.indexOf(prefs.backTapStrictness)) {
+                prefs.backTapStrictness = BackTapStrictness.entries[it]; render()
+            }
+        })
+        cfg.addView(UiTheme.hairline(this, p.divider))
+        cfg.addView(sliderRow("Sensitivity", 1, 10, prefs.backTapSensitivity, { thrText }) {
+            prefs.backTapCustomThreshold = 0f
+            prefs.backTapSensitivity = it
+            render()
+        })
+        cfg.addView(UiTheme.hairline(this, p.divider))
+        cfg.addView(cooldownRow("Cooldown", prefs.backTapCooldownMs) { prefs.backTapCooldownMs = it; render() })
+        cfg.addView(UiTheme.hairline(this, p.divider))
+        cfg.addView(actionPickerRow("Action", prefs.backTapAction) { prefs.backTapAction = it; render() })
+        contentColumn.addView(cfg, gap(dp(16f)))
+
+        contentColumn.addView(UiTheme.makeCtaButton(this, "Calibrate & Test", p, reduceEffects) {
+            CalibrationDialog.showBackTap(this, prefs) { render() }
+        }, matchWrap(dp(48f)))
+    }
+
+    private fun renderProxEditor() {
+        val sheet = makeSheet()
+        sheet.addView(toggleRow("Enabled", prefs.proxEnabled) { prefs.proxEnabled = it; render() })
+        sheet.addView(UiTheme.hairline(this, p.divider))
+        sheet.addView(cooldownRow("Cooldown", prefs.proxCooldownMs) { prefs.proxCooldownMs = it; render() })
+        sheet.addView(UiTheme.hairline(this, p.divider))
+        sheet.addView(actionPickerRow("Action", prefs.proxAction) { prefs.proxAction = it; render() })
+        contentColumn.addView(sheet, gap(dp(16f)))
+
+        contentColumn.addView(UiTheme.makeCtaButton(this, "Test Proximity", p, reduceEffects) {
+            GestureTourDialog.show(this, prefs, startStep = 2)
+        }, matchWrap(dp(48f)))
+    }
+
+    private fun renderFlipEditor() {
+        val sheet = makeSheet()
+        sheet.addView(toggleRow("Enabled", prefs.flipEnabled) { prefs.flipEnabled = it; render() })
+        sheet.addView(UiTheme.hairline(this, p.divider))
+        sheet.addView(cooldownRow("Cooldown", prefs.flipCooldownMs) { prefs.flipCooldownMs = it; render() })
+        sheet.addView(UiTheme.hairline(this, p.divider))
+        sheet.addView(actionPickerRow("Action", prefs.flipAction) { prefs.flipAction = it; render() })
+        contentColumn.addView(sheet, gap(dp(16f)))
+
+        contentColumn.addView(UiTheme.makeCtaButton(this, "Test Flip", p, reduceEffects) {
+            GestureTourDialog.show(this, prefs, startStep = 3)
+        }, matchWrap(dp(48f)))
+    }
+
+    private fun renderPopupEditor() {
+        val sheet = makeSheet()
+        sheet.addView(toggleRow("Live blur (Android 12+)", prefs.popupBlurEnabled) { prefs.popupBlurEnabled = it })
+        sheet.addView(UiTheme.hairline(this, p.divider))
+        sheet.addView(timeoutRow("Auto-dismiss", prefs.popupAutoDismissMs) { prefs.popupAutoDismissMs = it; render() })
+        contentColumn.addView(sheet, gap(dp(16f)))
+
+        contentColumn.addView(UiTheme.makeCtaButton(this, "Preview Popup", p, reduceEffects) {
+            ActionExecutor.run(this, BackupAction.GLASSY_POPUP, openSettingsIfUnavailable = true, haptic = true)
+        }, matchWrap(dp(48f)))
+    }
+
+    // -------------------------------------------------------------------------
+    // BOTTOM NAVIGATION
+    // -------------------------------------------------------------------------
+    private fun renderBottomNav() {
+        navBar.removeAllViews()
+        navBar.setBackgroundColor(p.navBg)
+        val items = listOf(
+            Triple(Tab.HOME, R.drawable.ic_nav_home, "Home"),
+            Triple(Tab.GESTURES, R.drawable.ic_nav_gestures, "Gestures"),
+            Triple(Tab.SETTINGS, R.drawable.ic_nav_settings, "Settings")
+        )
+        items.forEach { (tab, iconRes, label) ->
+            val active = currentTab == tab
+            navBar.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(0, dp(4f), 0, dp(2f))
+                setOnClickListener {
+                    if (currentTab != tab) {
+                        currentTab = tab
+                        render(preserveScroll = false)
+                    }
+                }
+                addView(ImageView(this@MainActivity).apply {
+                    setImageResource(iconRes)
+                    setColorFilter(if (active) p.ink else p.subtle)
+                }, LinearLayout.LayoutParams(dp(21f), dp(21f)).apply { bottomMargin = dp(3f) })
+                addView(TextView(this@MainActivity).apply {
+                    text = label
+                    setTextColor(if (active) p.ink else p.subtle)
+                    textSize = 11f
+                    typeface = Typeface.create(if (active) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+                })
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
     }
 
-    private fun buildShakeMeterCard(): LinearLayout {
+    // -------------------------------------------------------------------------
+    // SMALL PREVIEWS & ROW HELPERS
+    // -------------------------------------------------------------------------
+    private fun buildBallPreviewRow(): LinearLayout {
+        val style = prefs.ballStyle
+        val sizeDp = prefs.ballSize.sizeDp * 0.72f
+        val wPx = if (style == BallStyle.PILL) dp((sizeDp * 0.42f).coerceAtLeast(11f)) else dp(sizeDp)
+        val hPx = if (style == BallStyle.PILL) dp(sizeDp * 1.4f) else dp(sizeDp)
+
+        val visual: View = when (style) {
+            BallStyle.DOT -> View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(p.surface2)
+                    setStroke(dp(1.5f), p.ink)
+                }
+            }
+            BallStyle.PILL -> View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dpF(99f)
+                    setColor(p.surface2)
+                    setStroke(dp(1.5f), p.ink)
+                }
+            }
+            BallStyle.RING -> View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.TRANSPARENT)
+                    setStroke(dp(2.5f), p.ink)
+                }
+            }
+            BallStyle.ICON -> FrameLayout(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(p.surface2)
+                    setStroke(dp(1.5f), p.ink)
+                }
+                addView(ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.ic_volume)
+                    setColorFilter(p.ink)
+                }, FrameLayout.LayoutParams((wPx * 0.45f).toInt(), (hPx * 0.45f).toInt(), Gravity.CENTER))
+            }
+        }
+        ballPreviewVisual = visual
+        visual.alpha = (if (previewBallIdle) prefs.ballIdleAlpha else prefs.ballActiveAlpha) / 100f
+
+        val stage = FrameLayout(this).apply {
+            background = UiTheme.pillDrawable(this@MainActivity, p.surface2, Color.TRANSPARENT, 14f)
+            clipChildren = true
+            addView(visual, FrameLayout.LayoutParams(wPx, hPx, Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                marginEnd = dp(4f)
+            })
+        }
+
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2f), dp(12f), dp(2f), dp(12f))
+            addView(stage, LinearLayout.LayoutParams(dp(96f), dp(50f)).apply { marginEnd = dp(14f) })
+            addView(TextView(this@MainActivity).apply {
+                text = if (previewBallIdle) "Idle state" else "Active state"
+                setTextColor(p.muted)
+                textSize = 13f
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(UiTheme.makeButton(
+                this@MainActivity,
+                if (previewBallIdle) "Active" else "Idle",
+                p.ink, p.surface2, p.divider, reduceEffects, 12f
+            ) {
+                previewBallIdle = !previewBallIdle
+                render()
+            })
+        }
+    }
+
+    private fun buildShakeMeter(): LinearLayout {
+        val track = FrameLayout(this).apply {
+            background = UiTheme.pillDrawable(this@MainActivity, p.surface2, Color.TRANSPARENT, 99f)
+        }
+        val fill = View(this).apply {
+            background = UiTheme.pillDrawable(this@MainActivity, p.ctaFillStart, Color.TRANSPARENT, 99f)
+            pivotX = 0f; scaleX = 0f
+        }
+        val marker = View(this).apply { setBackgroundColor(UiTheme.AMBER) }
+        track.addView(fill, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        track.addView(marker, FrameLayout.LayoutParams(dp(2f), ViewGroup.LayoutParams.MATCH_PARENT))
         val readout = TextView(this).apply {
-            text = "Shake your phone to calibrate"
-            setTextColor(inkSecondary)
+            text = "Shake to test live force"
+            setTextColor(p.muted)
             textSize = 11.5f
             fontFeatureSettings = "tnum"
         }
-        meterReadout = readout
-
-        val track = FrameLayout(this).apply {
-            background = pillDrawable(Color.parseColor("#14171D"), Color.parseColor("#232732"), 99f)
-        }
-        val fill = View(this).apply {
-            background = pillDrawable(inkPrimary, inkPrimary, 99f)
-            pivotX = 0f
-            scaleX = 0f
-        }
-        val marker = View(this).apply {
-            setBackgroundColor(amber)
-        }
-        track.addView(fill, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
-        ))
-        track.addView(marker, FrameLayout.LayoutParams(dp(2f), FrameLayout.LayoutParams.MATCH_PARENT))
-        meterTrack = track
-        meterFill = fill
-        meterMarker = marker
-
+        meterTrack = track; meterFill = fill; meterMarker = marker; meterReadout = readout
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = pillDrawable(Color.parseColor("#07080A"), Color.parseColor("#1B1F27"), 14f)
-            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                addView(TextView(this@MainActivity).apply {
-                    text = "LIVE SHAKE METER"
-                    setTextColor(inkMuted)
-                    textSize = 9.5f
-                    letterSpacing = 0.14f
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView(TextView(this@MainActivity).apply {
-                    text = "GOLD = THRESHOLD"
-                    setTextColor(amber)
-                    textSize = 9f
-                    letterSpacing = 0.08f
-                })
-            }, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8f) })
-
-            addView(track, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(8f)
-            ).apply { bottomMargin = dp(6f) })
+            setPadding(dp(2f), dp(12f), dp(2f), dp(8f))
+            addView(track, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(6f)).apply { bottomMargin = dp(8f) })
             addView(readout)
-        }.also {
-            it.layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(4f)
-                bottomMargin = dp(8f)
-            }
         }
     }
 
-    private fun addTilesAndWidgetsSection() {
-        addSectionLabel("ZERO-OVERHEAD EXTRAS")
-        val body = addAccordionCard(
-            key = "extras",
-            title = "Tiles, Shortcuts & Widgets",
-            subtitle = "0% background battery · Works without overlays",
-            badge = "0%",
-            badgeColor = mint
-        ) ?: return
-
-        body.addView(TextView(this).apply {
-            text = "Quick Settings Tiles  ·  Notification shade → Edit → drag BackupKeys (Pause/Resume), Volume Bar, or Lock Screen.\n\n" +
-                "App Shortcuts  ·  Long-press BackupKeys icon for instant Volume, Popup, or Lock."
-            setTextColor(inkSecondary)
-            textSize = 12.5f
-            setLineSpacing(dp(2f).toFloat(), 1f)
-            setPadding(0, dp(2f), 0, dp(14f))
-        })
-
-        body.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(makeButton("Pin Volume", onAccentColor, accentColor, accentColor) {
-                pinWidget(VolumeWidgetProvider::class.java)
-            }, LinearLayout.LayoutParams(0, dp(42f), 1f).apply { marginEnd = dp(8f) })
-            addView(makeButton("Pin Lock", inkPrimary, surfaceElevated, Color.parseColor("#2A2E38")) {
-                pinWidget(LockWidgetProvider::class.java)
-            }, LinearLayout.LayoutParams(0, dp(42f), 1f))
-        })
+    private fun makeSheet(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = UiTheme.sheetDrawable(this@MainActivity, p)
+        setPadding(dp(16f), dp(4f), dp(16f), dp(4f))
     }
 
-    private fun addFooter() {
-        // Export / Import JSON backup (zero storage permission via SAF)
-        rootContainer.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(makeButton("Export JSON", inkPrimary, cardFill, cardBorder) {
-                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/json"
-                    putExtra(Intent.EXTRA_TITLE, "backupkeys-settings.json")
-                }
-                startActivityForResult(intent, REQ_EXPORT)
-            }, LinearLayout.LayoutParams(0, dp(42f), 1f).apply { marginEnd = dp(8f) })
-            addView(makeButton("Import JSON", inkPrimary, cardFill, cardBorder) {
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "*/*"
-                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain"))
-                }
-                startActivityForResult(intent, REQ_IMPORT)
-            }, LinearLayout.LayoutParams(0, dp(42f), 1f))
-        }, cardGap(dp(10f)))
-
-        rootContainer.addView(makeButton(
-            label = "Reset all defaults",
-            textColor = coral,
-            fill = cardFill,
-            stroke = Color.parseColor("#2D1A1B")
-        ) {
-            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Reset defaults?")
-                .setMessage("All gestures, opacities, and sensor settings will be restored.")
-                .setPositiveButton("Reset") { _, _ ->
-                    prefs.resetDefaults()
-                    render()
-                    Toast.makeText(this, "Defaults restored", Toast.LENGTH_SHORT).show()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44f)))
-
-        rootContainer.addView(TextView(this).apply {
-            text = "Replay setup guide"
-            gravity = Gravity.CENTER
-            setTextColor(inkSecondary)
-            textSize = 12f
-            setPadding(0, dp(14f), 0, dp(2f))
-            setOnClickListener {
-                onboardingStep = 0
-                prefs.onboardingDone = false
-                render()
-            }
-        })
-
-        rootContainer.addView(TextView(this).apply {
-            text = "BackupKeys v2.4.0  ·  by KUSHAL"
-            gravity = Gravity.CENTER
-            setTextColor(inkMuted)
-            textSize = 11f
-            letterSpacing = 0.08f
-            setPadding(0, dp(18f), 0, 0)
-        })
-    }
-
-    private fun addSectionLabel(text: String) {
-        rootContainer.addView(TextView(this).apply {
-            this.text = text
-            setTextColor(inkMuted)
-            textSize = 10.5f
-            letterSpacing = 0.16f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setPadding(dp(4f), dp(4f), dp(4f), dp(10f))
-        })
-    }
-
-    private fun addAccordionCard(
-        key: String,
-        title: String,
-        subtitle: String,
-        badge: String,
-        badgeColor: Int
-    ): LinearLayout? {
-        val isExpanded = key in expandedSections
-        val card = makeCard()
-
-        card.addView(LinearLayout(this).apply {
+    private fun toggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit): LinearLayout =
+        LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(2f), 0, dp(2f))
-            attachPressScale(this, 0.985f)
-            setOnClickListener {
-                if (isExpanded) expandedSections.remove(key) else expandedSections.add(key)
-                render()
-            }
+            setPadding(dp(2f), dp(13f), dp(2f), dp(13f))
+            val sw = ToggleSwitchView(this@MainActivity, p, reduceEffects, checked, onChange)
+            setOnClickListener { sw.toggle() }
+            addView(TextView(this@MainActivity).apply {
+                text = title
+                setTextColor(p.ink)
+                textSize = 14.5f
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(12f) })
+            addView(sw)
+        }
 
+    private fun navRow(title: String, value: String, valueColor: Int = p.muted, onClick: () -> Unit): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2f), dp(14f), dp(2f), dp(14f))
+            setOnClickListener { onClick() }
+            addView(TextView(this@MainActivity).apply {
+                text = title
+                setTextColor(p.ink)
+                textSize = 14.5f
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (value.isNotEmpty()) {
+                addView(TextView(this@MainActivity).apply {
+                    text = value
+                    setTextColor(valueColor)
+                    textSize = 13f
+                    setPadding(0, 0, dp(6f), 0)
+                })
+            }
+            addView(chevronIcon())
+        }
+
+    private fun actionRow(title: String, subtitle: String, trailing: String, trailingAccent: Boolean, onClick: () -> Unit): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2f), dp(14f), dp(2f), dp(14f))
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(TextView(this@MainActivity).apply {
                     text = title
-                    setTextColor(inkPrimary)
-                    textSize = 16f
-                    letterSpacing = -0.015f
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    setTextColor(p.ink)
+                    textSize = 14.5f
                 })
                 addView(TextView(this@MainActivity).apply {
                     text = subtitle
-                    setTextColor(inkSecondary)
+                    setTextColor(p.muted)
                     textSize = 12f
-                    setPadding(0, dp(2f), 0, 0)
                 })
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(10f)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10f) })
+            addView(if (trailingAccent) {
+                UiTheme.makeCtaButton(this@MainActivity, trailing, p, reduceEffects, onClick)
+            } else {
+                UiTheme.makeButton(this@MainActivity, trailing, p.ink, p.surface2, p.divider, reduceEffects, 12f, onClick)
             })
-
-            addView(TextView(this@MainActivity).apply {
-                text = badge
-                setTextColor(badgeColor)
-                textSize = 10f
-                letterSpacing = 0.10f
-                fontFeatureSettings = "tnum"
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                background = pillDrawable(
-                    Color.argb(26, Color.red(badgeColor), Color.green(badgeColor), Color.blue(badgeColor)),
-                    Color.argb(56, Color.red(badgeColor), Color.green(badgeColor), Color.blue(badgeColor)),
-                    99f
-                )
-                setPadding(dp(9f), dp(3f), dp(9f), dp(3f))
-            }, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(8f) })
-
-            addView(TextView(this@MainActivity).apply {
-                text = if (isExpanded) "−" else "+"
-                setTextColor(inkSecondary)
-                textSize = 17f
-            })
-        })
-
-        var body: LinearLayout? = null
-        if (isExpanded) {
-            card.addView(rowDivider(dp(12f)))
-            body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            card.addView(body)
         }
-
-        rootContainer.addView(card, cardGap(dp(10f)))
-        return body
-    }
-
-    private fun switchRow(
-        title: String,
-        subtitle: String? = null,
-        checked: Boolean,
-        onChange: (Boolean) -> Unit
-    ): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(0, dp(8f), 0, dp(8f))
-
-        val sw = Switch(this@MainActivity).apply {
-            isChecked = checked
-            thumbTintList = ColorStateList.valueOf(if (checked) onAccentColor else Color.parseColor("#6E7380"))
-            trackTintList = ColorStateList.valueOf(if (checked) accentColor else Color.parseColor("#232732"))
-            setOnCheckedChangeListener { _, isChecked ->
-                thumbTintList = ColorStateList.valueOf(if (isChecked) onAccentColor else Color.parseColor("#6E7380"))
-                trackTintList = ColorStateList.valueOf(if (isChecked) accentColor else Color.parseColor("#232732"))
-                onChange(isChecked)
-            }
-        }
-        setOnClickListener { sw.toggle() }
-
-        addView(LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(TextView(this@MainActivity).apply {
-                text = title
-                setTextColor(inkPrimary)
-                textSize = 14f
-            })
-            if (subtitle != null) {
-                addView(TextView(this@MainActivity).apply {
-                    text = subtitle
-                    setTextColor(inkSecondary)
-                    textSize = 11.5f
-                    setPadding(0, dp(1f), 0, 0)
-                })
-            }
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginEnd = dp(12f)
-        })
-        addView(sw)
-    }
 
     private fun sliderRow(
         title: String,
@@ -1373,244 +1280,130 @@ class MainActivity : Activity() {
         value: Int,
         format: (Int) -> String,
         onDrag: ((Int) -> Unit)? = null,
-        onChange: (Int) -> Unit
+        onCommit: (Int) -> Unit
     ): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(0, dp(9f), 0, dp(6f))
-
+        setPadding(dp(2f), dp(12f), dp(2f), dp(6f))
         val valTv = TextView(this@MainActivity).apply {
             text = format(value)
-            setTextColor(inkPrimary)
+            setTextColor(p.muted)
             textSize = 12.5f
             fontFeatureSettings = "tnum"
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
-
         addView(LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(TextView(this@MainActivity).apply {
                 text = title
-                setTextColor(inkSecondary)
-                textSize = 13f
+                setTextColor(p.ink)
+                textSize = 14f
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(valTv)
         })
-
-        // Commit SharedPreferences on release to avoid rebuilding WindowManager overlays on every drag pixel.
-        addView(SeekBar(this@MainActivity).apply {
-            this.max = max - min
-            progress = (value - min).coerceIn(0, max - min)
-            progressTintList = ColorStateList.valueOf(accentColor)
-            progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#232732"))
-            thumbTintList = ColorStateList.valueOf(accentColor)
-            setPadding(0, dp(8f), 0, dp(2f))
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    val actual = min + p
-                    valTv.text = format(actual)
-                    if (fromUser) onDrag?.invoke(actual)
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) = Unit
-                override fun onStopTrackingTouch(sb: SeekBar?) {
-                    sb?.let { onChange(min + it.progress) }
-                }
-            })
-        })
+        addView(HairlineSliderView(
+            context = this@MainActivity,
+            p = p,
+            min = min,
+            max = max,
+            initialValue = value,
+            onDrag = { v ->
+                valTv.text = format(v)
+                onDrag?.invoke(v)
+            },
+            onCommit = onCommit
+        ))
     }
 
-    private fun pickerRow(title: String, value: String, onClick: () -> Unit): LinearLayout =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(10f), 0, dp(10f))
-            attachPressScale(this, 0.985f)
-            setOnClickListener { onClick() }
-            addView(TextView(this@MainActivity).apply {
-                text = title
-                setTextColor(inkPrimary)
-                textSize = 13.5f
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(TextView(this@MainActivity).apply {
-                text = "$value  ›"
-                setTextColor(inkSecondary)
-                textSize = 13f
-            })
+    private fun actionPickerRow(title: String, current: BackupAction, onSelect: (BackupAction) -> Unit) =
+        navRow(title, current.label) {
+            BottomSheetPicker.show(this, p, title, BackupAction.entries.map { it.label }, BackupAction.entries.indexOf(current)) {
+                onSelect(BackupAction.entries[it])
+            }
         }
 
-    private fun actionRow(title: String, current: BackupAction, onSelect: (BackupAction) -> Unit) =
-        pickerRow(title, current.label) {
-            val actions = BackupAction.entries
-            showChoiceDialog(title, actions.map { it.label }) { onSelect(actions[it]) }
+    private fun timeoutRow(title: String, currentMs: Long, onSelect: (Long) -> Unit) =
+        navRow(title, formatMs(currentMs)) {
+            val opts = listOf(2000L, 3000L, 5000L, 10000L, 30000L, 0L)
+            BottomSheetPicker.show(this, p, title, opts.map(::formatMs), opts.indexOf(currentMs)) {
+                onSelect(opts[it])
+            }
         }
 
     private fun cooldownRow(title: String, currentMs: Long, onSelect: (Long) -> Unit) =
-        pickerRow(title, formatTimeout(currentMs)) {
+        navRow(title, formatMs(currentMs)) {
             val opts = listOf(800L, 1200L, 1500L, 2000L, 3000L)
-            showChoiceDialog(title, opts.map(::formatTimeout)) { onSelect(opts[it]) }
+            BottomSheetPicker.show(this, p, title, opts.map(::formatMs), opts.indexOf(currentMs)) {
+                onSelect(opts[it])
+            }
         }
 
-    private fun showChoiceDialog(title: String, items: List<String>, onPicked: (Int) -> Unit) {
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(title)
-            .setItems(items.toTypedArray()) { _, which -> onPicked(which) }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun innerLabel(label: String): TextView = TextView(this).apply {
-        text = label
-        setTextColor(inkMuted)
-        textSize = 10f
-        letterSpacing = 0.14f
+    private fun pageTitle(text: String): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(p.ink)
+        textSize = 27f
+        letterSpacing = -0.025f
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        setPadding(0, dp(12f), 0, dp(2f))
     }
 
-    private fun makeCard(strokeColor: Int = cardBorder): LinearLayout =
-        UiTheme.makeCard(this, strokeColor)
-
-    private fun makeButton(
-        label: String,
-        textColor: Int,
-        fill: Int,
-        stroke: Int,
-        onClick: () -> Unit
-    ): TextView = UiTheme.makeButton(this, label, textColor, fill, stroke, reduceEffects, onClick)
-
-    private fun attachPressScale(view: View, scale: Float) {
-        if (!reduceEffects) UiTheme.attachPressScale(view, scale)
+    private fun heroTitle(text: String): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(p.ink)
+        textSize = 31f
+        letterSpacing = -0.03f
+        setLineSpacing(dp(2f).toFloat(), 1f)
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
 
-    private fun pillDrawable(fill: Int, stroke: Int, radiusDp: Float): GradientDrawable =
-        UiTheme.pillDrawable(this, fill, stroke, radiusDp)
+    private fun subCopy(text: String): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(p.muted)
+        textSize = 13.5f
+    }
 
-    private fun rowDivider(vMargin: Int = dp(4f)): View =
-        UiTheme.rowDivider(this, vMargin)
+    private fun eyebrowText(text: String): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(p.subtle)
+        textSize = 12f
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
 
-    private fun cardGap(bottomPx: Int): LinearLayout.LayoutParams =
-        UiTheme.cardGap(bottomPx)
+    private fun groupLabel(text: String): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(p.subtle)
+        textSize = 12f
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        setPadding(dp(4f), 0, 0, dp(8f))
+    }
+
+    private fun chevronIcon(): ImageView = ImageView(this).apply {
+        setImageResource(R.drawable.ic_chevron_right)
+        setColorFilter(p.subtle)
+        layoutParams = LinearLayout.LayoutParams(dp(16f), dp(16f))
+    }
+
+    private fun matchWrap(heightPx: Int): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, heightPx)
+
+    private fun gap(bottomPx: Int): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = bottomPx
+        }
 
     private fun pinWidget(providerClass: Class<*>) {
         val mgr = AppWidgetManager.getInstance(this)
         if (mgr.isRequestPinAppWidgetSupported) {
             mgr.requestPinAppWidget(ComponentName(this, providerClass), null, null)
         } else {
-            Toast.makeText(this, "Add BackupKeys widgets from your launcher's widget picker.", Toast.LENGTH_LONG).show()
+            toast("Add BackupKeys widgets from your launcher")
         }
     }
 
-    private fun buildBallPreviewCard(): LinearLayout {
-        val style = prefs.ballStyle
-        val sizeDp = prefs.ballSize.sizeDp * 0.78f
-        val wPx = if (style == BallStyle.PILL) dp((sizeDp * 0.42f).coerceAtLeast(12f)) else dp(sizeDp)
-        val hPx = if (style == BallStyle.PILL) dp(sizeDp * 1.4f) else dp(sizeDp)
-
-        val strokeColor = Color.argb(185, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
-        val previewView: View = when (style) {
-            BallStyle.DOT -> View(this).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.argb(215, 10, 11, 14))
-                    setStroke(dp(1.5f), strokeColor)
-                }
-            }
-            BallStyle.PILL -> View(this).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dpF(99f)
-                    setColor(Color.argb(215, 12, 13, 16))
-                    setStroke(dp(1.5f), strokeColor)
-                }
-            }
-            BallStyle.RING -> View(this).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.argb(40, 0, 0, 0))
-                    setStroke(dp(2.5f), Color.argb(225, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
-                }
-            }
-            BallStyle.ICON -> FrameLayout(this).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.argb(220, 10, 11, 14))
-                    setStroke(dp(1.5f), strokeColor)
-                }
-                addView(ImageView(this@MainActivity).apply {
-                    setImageResource(R.drawable.ic_volume)
-                    setColorFilter(accentColor)
-                }, FrameLayout.LayoutParams(
-                    (wPx * 0.46f).toInt(),
-                    (hPx * 0.46f).toInt(),
-                    Gravity.CENTER
-                ))
-            }
-        }
-        ballPreviewVisual = previewView
-
-        val stage = FrameLayout(this).apply {
-            background = pillDrawable(Color.parseColor("#07080A"), Color.parseColor("#1B1F27"), 14f)
-            clipChildren = true
-            addView(previewView, FrameLayout.LayoutParams(wPx, hPx, Gravity.END or Gravity.CENTER_VERTICAL).apply {
-                marginEnd = dp(4f)
-            })
-        }
-        updateBallPreview()
-
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(6f), 0, dp(6f))
-            addView(stage, LinearLayout.LayoutParams(dp(116f), dp(58f)).apply { marginEnd = dp(12f) })
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(TextView(this@MainActivity).apply {
-                    text = "LIVE PREVIEW"
-                    setTextColor(inkMuted)
-                    textSize = 9.5f
-                    letterSpacing = 0.14f
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                })
-                addView(TextView(this@MainActivity).apply {
-                    text = if (previewBallIdle) "Showing idle state" else "Showing active state"
-                    setTextColor(inkSecondary)
-                    textSize = 12f
-                    setPadding(0, dp(2f), 0, dp(6f))
-                })
-                addView(makeButton(
-                    label = if (previewBallIdle) "Show active" else "Preview idle",
-                    textColor = inkPrimary,
-                    fill = surfaceElevated,
-                    stroke = Color.parseColor("#2A2E38")
-                ) {
-                    previewBallIdle = !previewBallIdle
-                    render()
-                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32f)))
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        }
-    }
-
-    private fun updateBallPreview() {
-        val v = ballPreviewVisual ?: return
-        val alpha = if (previewBallIdle) prefs.ballIdleAlpha / 100f else prefs.ballActiveAlpha / 100f
-        val tuckTx = if (!previewBallIdle) {
-            0f
-        } else {
-            val w = v.layoutParams.width.toFloat()
-            when (prefs.ballTuckMode) {
-                TuckMode.NONE -> 0f
-                TuckMode.PEEK -> w * 0.56f
-                TuckMode.FULL -> w * 0.88f
-            }
-        }
-        v.animate().alpha(alpha).translationX(tuckTx).setDuration(180L).start()
-    }
-
-    private fun formatTimeout(ms: Long): String = when {
+    private fun formatMs(ms: Long): String = when {
         ms <= 0L -> "Never"
         ms % 1000L == 0L -> "${ms / 1000L}s"
         else -> "${ms / 1000.0}s"
     }
 
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
     private fun dp(value: Float): Int = DisplayUtils.dp(this, value)
     private fun dpF(value: Float): Float = DisplayUtils.dpF(this, value)
 
